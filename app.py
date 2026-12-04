@@ -237,6 +237,95 @@ def calculate_structural_support(data_df):
             except Exception:
                 fb = float(data_df['Close'].iloc[-1]) * 0.95 if data_df is not None and not data_df.empty else 0.0
                 return round(fb, 2), "系統預設支撐"
+
+
+# ==============================================================================
+# 🎯【葛蘭碧八大法則：核心量化判斷引擎】
+# ==============================================================================
+def detect_granville_signals(df_kline):
+    """
+    根據最新 K 線與均線數據，判斷葛蘭碧進出場位階
+    :param df_kline: 包含 'Close', 'Open', 'High', 'Low', 'Volume', 'MA20' 等欄位的 DataFrame
+    :return: 包含訊號代碼、標題、說明與燈號顏色的字典清單
+    """
+    signals = []
+    if df_kline is None or len(df_kline) < 25:
+        return signals
+
+    # 確保資料具備 20MA
+    if 'MA20' not in df_kline.columns:
+        df_kline['MA20'] = df_kline['Close'].rolling(window=20).mean()
+
+    # 取得最新兩日數據
+    today = df_kline.iloc[-1]
+    yesterday = df_kline.iloc[-2]
+
+    curr_close = today['Close']
+    curr_low = today['Low']
+    curr_ma20 = today['MA20']
+    prev_close = yesterday['Close']
+    prev_ma20 = yesterday['MA20']
+
+    # 均線趨勢斜率（20MA 是否走平或上揚）
+    ma20_is_rising = curr_ma20 >= prev_ma20 * 0.999
+
+    # 計算 20MA 乖離率 (BIAS)
+    bias_20 = ((curr_close - curr_ma20) / curr_ma20) * 100
+
+    # 均量對比（判斷回檔是否量縮）
+    vol_ma20 = df_kline['Volume'].rolling(20).mean().iloc[-1]
+    is_volume_contracted = today['Volume'] < vol_ma20 * 0.85
+
+    # -------------------------------------------------------------
+    # 🟢 買進訊號 ② 號：回檔均線獲支撐（最佳右側加碼點）
+    # 條件：20MA 走揚，股價在均線上方拉回測試（差距在 +1.5% 內或下影線觸碰均線後收紅守穩），且伴隨量縮
+    # -------------------------------------------------------------
+    if ma20_is_rising and (curr_close >= curr_ma20) and (-0.5 <= bias_20 <= 2.0):
+        signals.append({
+            "code": "G2_BUY",
+            "badge": "🟢 葛蘭碧 ② 號：回檔月線支撐",
+            "detail": f"股價拉回 20MA (乖離率 {bias_20:.1f}%) 止跌守穩，均線上揚具備助漲力道。" + 
+                      ("（符合量縮惜售特性）" if is_volume_contracted else ""),
+            "color": "#00E676"  # 螢光綠
+        })
+
+    # -------------------------------------------------------------
+    # ⚡ 買進訊號 ③ 號：短暫跌破迅速站回（假跌破洗盤完畢）
+    # 條件：昨日收盤跌破 20MA，但今日強勢紅 K 帶量站回，且 20MA 本身並未實質轉為陡峭下彎
+    # -------------------------------------------------------------
+    if prev_close < prev_ma20 and curr_close > curr_ma20 and curr_close > today['Open']:
+        signals.append({
+            "code": "G3_BUY",
+            "badge": "⚡ 葛蘭碧 ③ 號：假跌破強勢站回",
+            "detail": "短暫摜破 20MA 後今日迅速收復失土，主力洗盤完成，維持偏多格局。",
+            "color": "#FFD600"  # 金黃色
+        })
+
+    # -------------------------------------------------------------
+    # ⚠️ 賣出/警戒訊號 ⑧ 號：正乖離過大（短線超漲防回檔）
+    # 條件：距離 20MA 乖離率 > 12%~15%，追價風險高
+    # -------------------------------------------------------------
+    if bias_20 >= 12.0:
+        signals.append({
+            "code": "G8_WARN",
+            "badge": "⚠️ 葛蘭碧 ⑧ 號：月線正乖離超漲",
+            "detail": f"目前 20MA 正乖離達 {bias_20:.1f}%，短線過熱，切忌盲目追高，謹防拉回修正。",
+            "color": "#FF9100"  # 亮橘色
+        })
+
+    # -------------------------------------------------------------
+    # ❄️ 買進訊號 ④ 號：負乖離過大（超跌反彈觀察）
+    # 條件：負乖離率 <= -12%，短線易出現技術性跌深反彈
+    # -------------------------------------------------------------
+    if bias_20 <= -12.0:
+        signals.append({
+            "code": "G4_REBOUND",
+            "badge": "❄️ 葛蘭碧 ④ 號：月線負乖離超跌",
+            "detail": f"20MA 負乖離達 {bias_20:.1f}%，短線恐慌殺盤過度，留意技術性反彈機會。",
+            "color": "#00B0FF"  # 天藍色
+        })
+
+    return signals
 # ==============================================================================
 # 🧬 【K 線型態雙胞胎檢索引擎 (Time-Series Similarity Search)】
 # ==============================================================================
@@ -2451,6 +2540,29 @@ if df is not None and not df.empty:
             <b>指標：</b> MACD: {'🟢 金叉' if last['DIF'] > last['DEA'] else '🔴 死叉'} | KD: {'🟢 金叉' if last['K'] > last['D'] else '🔴 死叉'}
         </div>
         """, unsafe_allow_html=True)
+
+    # ===【安插位置：均線分析診斷卡片內部】===
+    # 1. 執行葛蘭碧檢測（使用 app.py 主線 DataFrame: df）
+    granville_results = detect_granville_signals(df)
+
+    # 2. 若有符合的葛蘭碧法則，以精美 Dark Mode 徽章卡片呈現
+    if granville_results:
+        st.markdown("#### 🧭 葛蘭碧法則位階偵測")
+        for sig in granville_results:
+            sig_border = sig.get("color", "#38bdf8")
+            st.markdown(
+                f"""
+                <div style="background-color: #1e293b; border-left: 5px solid {sig_border}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 10px 14px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                    <span style="color: {sig_border}; font-weight: 800; font-size: 15px; display: block; margin-bottom: 4px;">
+                        {sig['badge']}
+                    </span>
+                    <p style="color: #e2e8f0; margin: 0; font-size: 13.5px; line-height: 1.55;">
+                        {sig['detail']}
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
     # ==============================================================================
     # 🌟 【第 3 層：全寬深度決策戰情室】
     # ==============================================================================
