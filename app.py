@@ -1,5 +1,5 @@
 # ==============================================================================
-# 秉諺的黑馬雷達 V45 - 網頁儀表板主程式 
+# 秉諺的黑馬雷達 - 網頁儀表板主程式（版本號見 version.py APP_VERSION） 
 # ==============================================================================
 import os
 import re
@@ -19,7 +19,9 @@ from streamlit_autorefresh import st_autorefresh
 import numpy as np
 
 # --- 1. 頂部頁面設定與防禦 ---
-st.set_page_config(layout="wide", page_title="秉諺的黑馬雷達 V45")
+from version import APP_VERSION
+
+st.set_page_config(layout="wide", page_title=f"秉諺的黑馬雷達 {APP_VERSION}")
 
 # --- 背景自動刷新設定 ---
 # 每 300,000 毫秒 (即 5 分鐘) 自動觸發一次 st.rerun()
@@ -75,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -112,6 +114,11 @@ from cloud_sync import (
     parse_records,
     save_local_tombstones,
     write_state,
+)
+from perf_cache import (
+    TTLCache,
+    get_session_cached,
+    invalidate_session_cached,
 )
 from signal_log import (
     SIGNAL_HISTORY_PATH,
@@ -207,8 +214,28 @@ def get_google_sheet():
     client = gspread.authorize(creds)
     return client.open_by_url(st.secrets["SHEET_URL"]).sheet1
 
-def _load_cloud_state():
-    """讀雲端現況（含刪除紀錄 tombstone）；連不上回傳 (None, 本地備援狀態)。"""
+_CLOUD_STATE_CACHE_KEY = "_cloud_state_cache"
+
+
+def _load_cloud_state(use_cache=False):
+    """讀雲端現況（含刪除紀錄 tombstone）；連不上回傳 (None, 本地備援狀態)。
+
+    use_cache=True（讀取路徑）：同一 session 內 300 秒不重複
+    get_all_records，讀取失敗只短快取 60 秒（修 P1-17）。
+    寫入路徑（sync_all_to_cloud）維持預設 False，永遠先重讀雲端
+    合併，tombstone/合併語意不被快取破壞；同步後主動失效快取。
+    """
+    if use_cache:
+        return get_session_cached(
+            st.session_state, _CLOUD_STATE_CACHE_KEY,
+            lambda: _load_cloud_state_fresh(),
+            success_ttl=300, failure_ttl=60,
+            is_success=lambda r: r[0] is not None,
+        )
+    return _load_cloud_state_fresh()
+
+
+def _load_cloud_state_fresh():
     local_del_wl, local_del_ind = load_local_tombstones()
     try:
         sheet = get_google_sheet()
@@ -268,10 +295,13 @@ def sync_all_to_cloud(industry_db_dict, watchlist_dict=None, deleted_watchlist=(
         if sheet is None:
             # 雲端連不上：只寫本地（含刪除紀錄），下次連上再合併上雲
             _write_local_sync_files(merged)
+            invalidate_session_cached(st.session_state, _CLOUD_STATE_CACHE_KEY)
             return False
 
         write_state(sheet, merged)
         _write_local_sync_files(merged)
+        # 寫入後失效讀取快取，下次讀取拿到合併後最新狀態（修 P1-17）
+        invalidate_session_cached(st.session_state, _CLOUD_STATE_CACHE_KEY)
         return True
     except Exception as e:
         print(f"雲端同步寫入失敗: {e}")
@@ -279,7 +309,7 @@ def sync_all_to_cloud(industry_db_dict, watchlist_dict=None, deleted_watchlist=(
 
 def load_cloud_master_data():
     """從 Google Sheets 讀取自選股與產業百科，與本地百科合併（刪除紀錄優先）。"""
-    _, state = _load_cloud_state()
+    _, state = _load_cloud_state(use_cache=True)
 
     local_db = {}
     if os.path.exists(INDUSTRY_DB_FILE):
@@ -292,11 +322,12 @@ def load_cloud_master_data():
     for sid in state["deleted_industry"]:
         merged_db.pop(sid, None)
 
-    try:
-        with open(INDUSTRY_DB_FILE, "w", encoding="utf-8") as f:
-            json.dump(merged_db, f, ensure_ascii=False, indent=4)
-    except Exception:
-        pass
+    if merged_db != local_db:
+        try:
+            with open(INDUSTRY_DB_FILE, "w", encoding="utf-8") as f:
+                json.dump(merged_db, f, ensure_ascii=False, indent=4)
+        except Exception:
+            pass
 
     return state["watchlist"], merged_db
 
@@ -307,7 +338,7 @@ def load_industry_db():
 def migrate_local_to_cloud():
     """雙向智慧合併同步：將本地與雲端資料取聯集後寫回 Google Sheets，絕不誤刪新資料！"""
     _, merged_db = load_cloud_master_data()
-    current_wl = st.session_state.get('STOCK_DICT', load_stock_dict())
+    current_wl = st.session_state['STOCK_DICT'] if 'STOCK_DICT' in st.session_state else load_stock_dict()
     if sync_all_to_cloud(merged_db, current_wl):
         st.success(f"✅ 雙向智慧同步完成！雲端已永久保存 {len(current_wl)} 檔自選股與 {len(merged_db)} 筆 AI 百科！")
     else:
@@ -669,7 +700,7 @@ def load_stock_dict():
         pure_name = str(name).replace(str(sid), "").replace("台股代號", "").replace("(", "").replace(")", "").strip()
         return f"{sid} ({pure_name})"
 
-    _, cloud_state = _load_cloud_state()
+    _, cloud_state = _load_cloud_state(use_cache=True)
     cloud_wl = cloud_state["watchlist"]
     deleted = cloud_state["deleted_watchlist"]
 
@@ -710,7 +741,7 @@ def save_stock_dict(data, deleted_sids=(), added_sids=()):
     """新增或移除自選股時同步本地與雲端；刪除/新增要明確標示，刪除才不會復活。"""
     try:
         pure_data = {str(k): v for k, v in data.items() if "(⚡雷達)" not in str(v)}
-        current_db = st.session_state.get('INDUSTRY_DB', load_industry_db())
+        current_db = st.session_state['INDUSTRY_DB'] if 'INDUSTRY_DB' in st.session_state else load_industry_db()
         return sync_all_to_cloud(
             current_db,
             pure_data,
@@ -784,20 +815,20 @@ def auto_update_industry_db(sid):
     return False, error_msg
 
 # --- K線獲取與修正清洗防線 ---
-# st.cache_data 的 ttl 在裝飾時就定死，無法依當下時段變動（修 P0-3）。
-# 改用兩個不同 TTL 的快取函式包同一實作，呼叫時依台灣時間選一個。
+# 手動 TTL 快取（修 P1-17）：成功依時段 300/3600 秒（修 P0-3），
+# 空 K 線（抓取失敗）只短快取 60 秒，不被長 TTL 凍結。
+# st.cache_data 無法依結果動態 TTL，故改 perf_cache.TTLCache。
+_DF_CACHE = TTLCache()
+
+
 def get_stock_df(sid):
-    if cache_ttl_seconds() == 300:
-        return _get_stock_df_trading(sid)
-    return _get_stock_df_offhours(sid)
-
-@st.cache_data(ttl=300)
-def _get_stock_df_trading(sid):
-    return _fetch_stock_df(sid)
-
-@st.cache_data(ttl=3600)
-def _get_stock_df_offhours(sid):
-    return _fetch_stock_df(sid)
+    pure_sid = str(sid).split("(")[0].split(" ")[0].split(".")[0].strip()
+    df = _DF_CACHE.get_or_fetch(
+        pure_sid, lambda: _fetch_stock_df(sid),
+        success_ttl=cache_ttl_seconds(), failure_ttl=60,
+        is_success=lambda d: d is not None and not d.empty,
+    )
+    return df.copy()
 
 def _fetch_stock_df(sid):
     # 🌟 加上 .split('.')[0]，確保傳入 3481.TW 或 6187.TWO 時自動還原為純數字 3481 與 6187
@@ -933,15 +964,67 @@ def get_yahoo_web_quote_from_df(sid, df):
     return quote
 
 # ==============================================================================
+# 💥 【共用 ticker.info 抓取（修 P1-17）】
+# analysis / margin / realtime 三路徑共用同一份 info，同一檔同一輪
+# 只抓一次。成功快取 60 秒（realtime 掛單最多舊 60 秒，換取不觸發
+# Yahoo 限流；原 realtime TTL 5 秒太短），失敗短快取 30 秒。
+# ==============================================================================
+_INFO_CACHE = TTLCache()
+
+
+def _ticker_candidates(sid):
+    sid = str(sid).split('(')[0].split(' ')[0].strip()
+    if ".TW" in sid.upper() or ".TWO" in sid.upper():
+        return [sid]
+    suffixes = [".TWO", ".TW"] if sid in ["3595", "7853", "3081"] or len(sid) == 6 else [".TW", ".TWO"]
+    return [f"{sid}{s}" for s in suffixes]
+
+
+def _fetch_ticker_info(sid):
+    first_symbol = None
+    for symbol in _ticker_candidates(sid):
+        if first_symbol is None:
+            first_symbol = symbol
+        try:
+            info = yf.Ticker(symbol).info or {}
+            if info:
+                return symbol, info
+        except Exception:
+            continue
+    return first_symbol, {}
+
+
+def get_ticker_info(sid):
+    """回傳 (symbol, info dict 副本)；info 空表示抓取失敗。"""
+    pure_sid = str(sid).split('(')[0].split(' ')[0].strip().upper()
+    symbol, info = _INFO_CACHE.get_or_fetch(
+        pure_sid, lambda: _fetch_ticker_info(sid),
+        success_ttl=60, failure_ttl=30,
+        is_success=lambda r: bool(r[1]),
+    )
+    return symbol, dict(info)
+
+
+# ==============================================================================
 # 💥 【V42.1 黑科技：基本面數據自體運算引擎 (台積電 PE 與 OTC 財報全面修復)】
 # ==============================================================================
-@st.cache_data(ttl=600)
+_ANALYSIS_CACHE = TTLCache()
+
+
 def get_analysis_data(sid):
-    suffixes = [".TWO", ".TW"] if sid in ["3595", "7853", "3081"] or len(sid) == 6 else [".TW", ".TWO"]
-    for suffix in suffixes:
+    result = _ANALYSIS_CACHE.get_or_fetch(
+        str(sid), lambda: _fetch_analysis_data(sid),
+        success_ttl=600, failure_ttl=60,
+        is_success=lambda v: v is not None,
+    )
+    return dict(result) if isinstance(result, dict) else result
+
+
+def _fetch_analysis_data(sid):
+    symbol, info = get_ticker_info(sid)
+    for _once in [symbol]:
         try:
-            ticker = yf.Ticker(f"{sid}{suffix}")
-            info = ticker.info or {}
+            ticker = yf.Ticker(symbol)
             
             # --- 1. 預設從 Yahoo info 捷徑獲取 ---
             eps_val = info.get("trailingEps")
@@ -1012,14 +1095,21 @@ def get_analysis_data(sid):
 # ==============================================================================
 # 📈 跨年度毛利與金融特許解析引擎
 # ==============================================================================
-@st.cache_data(ttl=3600)
+_MARGIN_CACHE = TTLCache()
+
+
 def get_financial_margin_trend(sid):
+    result = _MARGIN_CACHE.get_or_fetch(
+        str(sid), lambda: _fetch_financial_margin_trend(sid),
+        success_ttl=3600, failure_ttl=60,
+        is_success=lambda v: bool(v and v.get("has_data")),
+    )
+    return dict(result)
+
+
+def _fetch_financial_margin_trend(sid):
     sid = str(sid).split('(')[0].split(' ')[0].strip()
-    if ".TW" in sid.upper() or ".TWO" in sid.upper():
-        candidate_tickers = [sid]
-    else:
-        suffixes = [".TWO", ".TW"] if sid in ["3595", "7853", "3081"] or len(sid) == 6 else [".TW", ".TWO"]
-        candidate_tickers = [f"{sid}{s}" for s in suffixes]
+    candidate_tickers = _ticker_candidates(sid)
 
     pure_num = sid.split('.')[0]
     is_finance_sector = pure_num.startswith("28") or pure_num.startswith("58")
@@ -1049,7 +1139,7 @@ def get_financial_margin_trend(sid):
     for tk_symbol in candidate_tickers:
         try:
             ticker = yf.Ticker(tk_symbol)
-            info = ticker.info or {}
+            _symbol, info = get_ticker_info(sid)
             if info.get("grossMargins"):
                 result["latest_gm"] = round(float(info["grossMargins"]) * 100, 2)
             if info.get("operatingMargins"):
@@ -1113,22 +1203,16 @@ def get_financial_margin_trend(sid):
             continue
     return result
 
-# 掛單專用
-@st.cache_data(ttl=5)
+# 掛單專用：共用 get_ticker_info 快取（60 秒，修 P1-17），
+# 不再每 5 秒打一次 Yahoo info。
 def get_realtime_order(sid):
-    suffixes = [".TWO", ".TW"] if sid in ["3595", "7853", "3081"] or len(sid) == 6 else [".TW", ".TWO"]
-    for suffix in suffixes:
-        try:
-            ticker = yf.Ticker(f"{sid}{suffix}")
-            info = ticker.info
-            if info:
-                bid_price = info.get('bid') or info.get('regularMarketPrice') or 0
-                ask_price = info.get('ask') or info.get('regularMarketPrice') or 0
-                bid_size = info.get('bidSize') or 0
-                ask_size = info.get('askSize') or 0
-                return bid_price, ask_price, bid_size, ask_size
-        except Exception:
-            continue
+    _symbol, info = get_ticker_info(sid)
+    if info:
+        bid_price = info.get('bid') or info.get('regularMarketPrice') or 0
+        ask_price = info.get('ask') or info.get('regularMarketPrice') or 0
+        bid_size = info.get('bidSize') or 0
+        ask_size = info.get('askSize') or 0
+        return bid_price, ask_price, bid_size, ask_size
     return 0, 0, 0, 0
 
 # --- Discord Webhook --- 共用 signal_log：檢查回傳、429 有限重試（修 P1-15）
@@ -1365,7 +1449,7 @@ def run_single_scan_signal(sid, sname, webhook_url):
   return None
 
 # --- 全域預設選中代號 ---
-current_stocks_dict = st.session_state.get('STOCK_DICT', load_stock_dict())
+current_stocks_dict = st.session_state['STOCK_DICT'] if 'STOCK_DICT' in st.session_state else load_stock_dict()
 if 'selected_sid' not in st.session_state:
     st.session_state['selected_sid'] = list(current_stocks_dict.keys())[0] if current_stocks_dict else "2330"
 
@@ -1763,8 +1847,18 @@ def render_backtest_dashboard():
 # ==============================================================================
 # 🌪️ 系統擴充：大盤宏觀天氣預報 (避震器)
 # ==============================================================================
-@st.cache_data(ttl=3600)
+_MARKET_CACHE = TTLCache()
+
+
 def get_market_weather():
+    return _MARKET_CACHE.get_or_fetch(
+        "TWII", _fetch_market_weather,
+        success_ttl=3600, failure_ttl=60,
+        is_success=lambda v: v[0] != "UNKNOWN",
+    )
+
+
+def _fetch_market_weather():
     try:
         twii = yf.download("^TWII", period="2mo", progress=False)
         if twii.empty:
@@ -1797,9 +1891,9 @@ with st.sidebar:
     st.sidebar.markdown("""
         <div style="background: linear-gradient(135deg, #1e3a8a, #000000); padding: 20px; border-radius: 15px; border: 1.5px solid #3b82f6; text-align: center; box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);">
             <h1 style="color: #60a5fa; font-size: 20px; font-weight: 900; margin: 0; letter-spacing: 2px;">🚀 戰情操控中心</h1>
-            <p style="color: #94a3b8; font-size: 12px; margin-top:8px; font-weight: 500;">吳秉諺 專屬 AI 投資系統 v42.1</p>
+            <p style="color: #94a3b8; font-size: 12px; margin-top:8px; font-weight: 500;">吳秉諺 專屬 AI 投資系統 __APP_VERSION__</p>
         </div>
-        """, unsafe_allow_html=True)
+        """.replace("__APP_VERSION__", APP_VERSION), unsafe_allow_html=True)
 
     st.sidebar.write("") 
     st.sidebar.markdown("### 🌐 系統視角切換")
@@ -2104,6 +2198,10 @@ with st.sidebar.expander("🛠️ 系統後勤工具", expanded=False):
     st.markdown("**系統記憶體管理**")
     if st.button("🧹 強制清除系統快取", use_container_width=True):
         st.cache_data.clear()
+        for _cache in (_DF_CACHE, _INFO_CACHE, _ANALYSIS_CACHE,
+                       _MARGIN_CACHE, _MARKET_CACHE):
+            _cache.invalidate()
+        invalidate_session_cached(st.session_state, _CLOUD_STATE_CACHE_KEY)
         st.success("✅ 系統快取已完美清除！")
         time.sleep(1)
         st.rerun()
