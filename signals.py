@@ -214,3 +214,38 @@ def select_top_buy_candidates(candidates, limit=5, min_score=25.0):
     """Top N 買訊推播名單：陷阱不參與競爭、不佔名額（P1-6）。"""
     buys, _ = split_candidates(candidates)
     return [c for c in buys if c.get("score", 0) >= min_score][:limit]
+
+
+# ---------------------------------------------------------------------------
+# ⭐ 多指標共振金星：live（app/auto）與回測共用同一份定義（修 P1-9）。
+# 嚴格零未來函數：near 只看當日與前一日金叉，禁止 shift(-1)；
+# 「昨日金星確認」= 前一日 bull_res 成立且今日收盤守穩前一日低點。
+# df 需含 DIF/DEA/K/D/Open/Close/Volume/Vol_MA5/MACD_Hist 欄位。
+# ---------------------------------------------------------------------------
+def golden_star_series(df):
+    """回傳每根 K 是否亮起金星共振的布林 Series（落點為確認日）。"""
+    macd_gold = (df["DIF"] > df["DEA"]) & (df["DIF"].shift(1) <= df["DEA"].shift(1))
+    kd_gold = (df["K"] > df["D"]) & (df["K"].shift(1) <= df["D"].shift(1))
+    vol_burst = (df["Close"] > df["Open"]) & (df["Volume"] >= df["Vol_MA5"] * 1.15)
+    macd_gold_near = macd_gold | macd_gold.shift(1, fill_value=False)
+    kd_gold_near = kd_gold | kd_gold.shift(1, fill_value=False)
+    return (
+        kd_gold
+        & (macd_gold_near | (vol_burst & (df["MACD_Hist"] > df["MACD_Hist"].shift(1))))
+    ) | (macd_gold & kd_gold_near)
+
+
+def check_bull_resonance_signal(df_scan):
+    """檢查最新一日或前一日是否剛亮起金星（app/auto 共用）。"""
+    if df_scan is None or len(df_scan) < 5:
+        return False, ""
+    bull_res = golden_star_series(df_scan)
+    if bool(bull_res.iloc[-1]):
+        return True, "⭐【多指標共振】今日 KD+MACD 同步轉強買點！"
+    if (
+        len(bull_res) >= 2
+        and bool(bull_res.iloc[-2])
+        and float(df_scan["Close"].iloc[-1]) >= float(df_scan["Low"].iloc[-2])
+    ):
+        return True, "⭐【多指標共振】昨日金星確認＋今日守穩續攻！"
+    return False, ""

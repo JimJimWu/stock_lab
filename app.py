@@ -53,11 +53,20 @@ from tw_time import (
     today_tw,
 )
 from signals import (
+    check_bull_resonance_signal as _check_bull_resonance_signal,
     decide_signal,
     detect_divergence,
+    golden_star_series,
     detect_dragon_support,
     select_top_buy_candidates,
     split_candidates,
+)
+from backtest_core import (
+    COST_PCT as BACKTEST_COST_PCT,
+    SOURCE_BACKFILLED,
+    SOURCE_LIVE,
+    classify_sample_source,
+    summarize_win_rates,
 )
 from cloud_sync import (
     empty_state as _empty_sync_state,
@@ -1142,50 +1151,8 @@ def calculate_composite_score(
 
 
 def check_bull_resonance_signal(df_scan):
-  """精準複製 K 線圖上的 ⭐ 金色星星判定邏輯，檢查最新一日或前一日是否剛亮起金星"""
-  if df_scan is None or len(df_scan) < 5:
-    return False, ""
-  macd_gold_cond = (df_scan["DIF"] > df_scan["DEA"]) & (
-      df_scan["DIF"].shift(1) <= df_scan["DEA"].shift(1)
-  )
-  kd_gold_cond = (df_scan["K"] > df_scan["D"]) & (
-      df_scan["K"].shift(1) <= df_scan["D"].shift(1)
-  )
-  vol_burst_cond = (df_scan["Close"] > df_scan["Open"]) & (
-      df_scan["Volume"] >= df_scan["Vol_MA5"] * 1.15
-  )
-
-  macd_gold_near = (
-      macd_gold_cond
-      | macd_gold_cond.shift(1, fill_value=False)
-      | macd_gold_cond.shift(-1, fill_value=False)
-  )
-  kd_gold_near = (
-      kd_gold_cond
-      | kd_gold_cond.shift(1, fill_value=False)
-      | kd_gold_cond.shift(-1, fill_value=False)
-  )
-  bull_res = (
-      kd_gold_cond
-      & (
-          macd_gold_near
-          | (
-              vol_burst_cond
-              & (df_scan["MACD_Hist"] > df_scan["MACD_Hist"].shift(1))
-          )
-      )
-  ) | (macd_gold_cond & kd_gold_near)
-
-  if bool(bull_res.iloc[-1]):
-    return True, "⭐【多指標共振】今日 KD+MACD 同步轉強買點！"
-  elif (
-      len(bull_res) >= 2
-      and bool(bull_res.iloc[-2])
-      and float(df_scan["Close"].iloc[-1]) >= float(df_scan["Low"].iloc[-2])
-  ):
-    return True, "⭐【多指標共振】昨日金星確認＋今日守穩續攻！"
-  return False, ""
-
+  """金星判定已抽到 signals.py 與回測共用，零未來函數（修 P1-9）。"""
+  return _check_bull_resonance_signal(df_scan)
 
 # --- 雷達單次掃描 (已內建 ⭐ 多指標共振金星自動捕捉) ---
 def run_single_scan_signal(sid, sname, webhook_url):
@@ -1547,6 +1514,11 @@ def render_backtest_dashboard():
         df = pd.read_csv(file_path, encoding="utf-8-sig", on_bad_lines='skip')
         df.columns = [c.strip() for c in df.columns]
         raw_total_count = len(df)
+        # 修 P0-7：回推金星（選股偏差）與即時樣本分開，須在訊號清洗前辨識
+        if "核心訊號" in df.columns and "日期時間" in df.columns:
+            df["樣本來源"] = classify_sample_source(df)
+        else:
+            df["樣本來源"] = SOURCE_LIVE
 
         signal_col = "核心訊號" if "核心訊號" in df.columns else ("訊號" if "訊號" in df.columns else None)
         if not signal_col:
@@ -1622,24 +1594,28 @@ def render_backtest_dashboard():
             return
 
         reward_cols = [c for c in df.columns if "報酬率(%)" in c]
-        df_plot = df[[signal_col] + reward_cols].copy()
+        # 預設勝率只算即時樣本；回推樣本另列（選股偏差，修 P0-7）
+        n_live = int((df["樣本來源"] == SOURCE_LIVE).sum())
+        n_back = int((df["樣本來源"] == SOURCE_BACKFILLED).sum())
+        st.caption(
+            f"🧾 樣本來源：即時 {n_live} 筆（勝率以此計算）｜回推 {n_back} 筆"
+            "（舊金星時光機以今日自選股回推，有選股偏差，僅供參考）  \n"
+            f"💰 口徑：T+1 開盤進場（還原價）、T+N 為第 N 交易日收盤，"
+            f"已扣交易成本 {BACKTEST_COST_PCT}%（手續費買賣各 0.1425% + 證交稅 0.3%，"
+            "未含滑價，漲跌停無法成交未處理）"
+            + ("" if "進場價格" in df.columns else
+               "  \n⚠️ 目前報表仍為舊口徑計算，待回測引擎下次執行後才換新口徑。")
+        )
+        df_live = df[df["樣本來源"] == SOURCE_LIVE]
+        df_plot = df_live[[signal_col] + reward_cols].copy()
         
+        # 修 P0-5：不再把 0 報酬改 NaN、不再用「曾到過 5%」墊高後續報酬；
+        # T+N 顯示真實持有報酬，0 報酬計入勝率分母。
         for col in reward_cols:
-            s_num = pd.to_numeric(df_plot[col].astype(str).str.replace('%', ''), errors='coerce')
-            df_plot[col] = s_num.where(s_num != 0.0, np.nan)
+            df_plot[col] = pd.to_numeric(df_plot[col].astype(str).str.replace('%', ''), errors='coerce')
 
         periods = ["T+1", "T+3", "T+5", "T+10", "T+20"]
         ordered_cols = [f"{p} 報酬率(%)" for p in periods if f"{p} 報酬率(%)" in df_plot.columns]
-
-        if len(ordered_cols) > 1:
-            cum_max = pd.DataFrame(index=df_plot.index)
-            running_max = pd.Series(-999.0, index=df_plot.index)
-            for c_name in ordered_cols:
-                running_max = np.maximum(running_max, df_plot[c_name].fillna(-999.0))
-                cum_max[c_name] = running_max
-            for c_name in ordered_cols:
-                mask_locked = (df_plot[c_name].notna()) & (cum_max[c_name] >= 5.0)
-                df_plot.loc[mask_locked, c_name] = np.maximum(df_plot.loc[mask_locked, c_name], cum_max.loc[mask_locked, c_name])
 
         fig = go.Figure()
         
@@ -1704,6 +1680,21 @@ def render_backtest_dashboard():
         )
         
         st.plotly_chart(fig, use_container_width=True)
+
+        # 每期樣本數與平均報酬（即時樣本；未到期不計入但樣本數可見，修 P1-12）
+        summary_live = summarize_win_rates(df_plot, signal_col, reward_cols=ordered_cols)
+        if not summary_live.empty:
+            st.caption("📋 即時樣本每期樣本數／勝率／平均報酬（0 報酬計入分母）")
+            st.dataframe(summary_live, use_container_width=True, hide_index=True)
+        df_back = df[df["樣本來源"] == SOURCE_BACKFILLED]
+        if not df_back.empty:
+            back_plot = df_back[[signal_col] + reward_cols].copy()
+            for col in reward_cols:
+                back_plot[col] = pd.to_numeric(back_plot[col].astype(str).str.replace('%', ''), errors='coerce')
+            summary_back = summarize_win_rates(back_plot, signal_col, reward_cols=ordered_cols)
+            if not summary_back.empty:
+                st.caption("⏪ 回推樣本（選股偏差，勿與即時混算）每期樣本數／勝率／平均報酬")
+                st.dataframe(summary_back, use_container_width=True, hide_index=True)
 
         if dynamic_insights:
             insight_summary = " ｜ ".join(dynamic_insights[:3])
@@ -2297,10 +2288,9 @@ if df is not None and not df.empty:
         kd_dead_cond = (plot_df['K'] < plot_df['D']) & (plot_df['K'].shift(1) >= plot_df['D'].shift(1))
         vol_burst_cond = (plot_df['Close'] > plot_df['Open']) & (plot_df['Volume'] >= plot_df['Vol_MA5'] * 1.15)
 
-        macd_gold_near = macd_gold_cond | macd_gold_cond.shift(1, fill_value=False) | macd_gold_cond.shift(-1, fill_value=False)
-        kd_gold_near = kd_gold_cond | kd_gold_cond.shift(1, fill_value=False) | kd_gold_cond.shift(-1, fill_value=False)
-        bull_resonance_cond = (kd_gold_cond & (macd_gold_near | (vol_burst_cond & (plot_df['MACD_Hist'] > plot_df['MACD_Hist'].shift(1))))) | (macd_gold_cond & kd_gold_near)
-        bear_resonance_cond = kd_dead_cond & (macd_dead_cond | macd_dead_cond.shift(1, fill_value=False) | macd_dead_cond.shift(-1, fill_value=False))
+        # 金星星星落點為確認日，零未來函數（修 P1-9）：與 live/回測共用 signals.golden_star_series
+        bull_resonance_cond = golden_star_series(plot_df)
+        bear_resonance_cond = kd_dead_cond & (macd_dead_cond | macd_dead_cond.shift(1, fill_value=False))
 
         resonance_hover_texts = []
         for idx_dt in plot_df.index:
