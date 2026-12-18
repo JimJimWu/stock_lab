@@ -1,36 +1,52 @@
 name: 🔄 全台股母體名單自動更新
 
 on:
-    workflow_dispatch: # 💥 允許我們從網頁上手動點擊按鈕執行
-    schedule:
-        # 💥 定時排程：設定為每週五晚上 16:00 UTC (台灣時間週六凌晨 00:00) 自動跑一次
-        - cron: '0 16 * * 5'
+  workflow_dispatch: # 💥 允許我們從網頁上手動點擊按鈕執行
+  schedule:
+    # UTC 週五 16:00 = 台灣時間週六凌晨 00:00
+    - cron: '0 16 * * 5'
+
+permissions:
+  contents: write
+
+# 與掃描、回測共用同一群組：寫 repo 的工作同時只跑一個
+concurrency:
+  group: stock-lab-data-write
+  cancel-in-progress: false
 
 jobs:
-    fetch-and-update:
-        runs-on: ubuntu-latest
-        
-        steps:
-            - name: 📥 檢出專案程式碼
-              uses: actions/checkout@v4
-              
-            - name: 🐍 設定 Python 3.10 環境
-              uses: actions/setup-python@v4
-              with:
-                  python-version: '3.10'
-                  
-            - name: 📦 安裝必備套件
-              run: |
-                  python -m pip install --upgrade pip
-                  pip install requests
-                  
-            - name: 🚀 執行爬蟲抓取最新名單
-              run: python update_tickers.py
-              
-            - name: 💾 自動 Commit 並推送回專案
-              run: |
-                  git config --global user.name "github-actions[bot]"
-                  git config --global user.email "github-actions[bot]@users.noreply.github.com"
-                  git add full_market_dict.json
-                  # 檢查是否有檔案變動，如果有就 Commit 並推回 GitHub (加入 skip ci 避免觸發其他迴圈)
-                  git diff --quiet && git diff --staged --quiet || (git commit -m "🤖 自動更新：全台股母體名單 [skip ci]" && git pull --rebase origin main && git push)
+  fetch-and-update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 檢出專案程式碼
+        uses: actions/checkout@v4
+
+      - name: 🐍 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 📦 安裝必備套件
+        # 最小子集，版本範圍與 requirements.txt 同步
+        run: |
+          python -m pip install --upgrade pip
+          pip install "requests>=2.32,<3"
+
+      - name: 🚀 執行爬蟲抓取最新名單
+        run: python update_tickers.py
+
+      - name: 💾 自動 Commit 並推送回專案
+        run: |
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git add full_market_dict.json
+          if git diff --cached --quiet; then
+            echo "名單無變動，無需提交。"
+          else
+            git commit -m "🤖 自動更新：全台股母體名單 [skip ci]"
+            for i in 1 2 3; do
+              git pull --rebase origin main && git push origin main && break
+              echo "push 失敗，10 秒後重試 ($i/3)"
+              sleep 10
+            done
+          fi
