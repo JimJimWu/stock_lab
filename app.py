@@ -1659,7 +1659,10 @@ def render_backtest_dashboard():
             df = df.loc[kept_indices].copy()
 
         if df.empty:
-            st.warning("⚠️ 清理舊資料後，目前尚無符合條件的近期穩定回測數據。")
+            if raw_total_count == 0:
+                st.info("📭 V46 紀元重置後尚無回測樣本，訊號累積中；待回測引擎執行後將以新口徑產生報表。")
+            else:
+                st.warning("⚠️ 清理舊資料後，目前尚無符合條件的近期穩定回測數據。")
             return
 
         min_date = df['日期時間'].dt.date.min()
