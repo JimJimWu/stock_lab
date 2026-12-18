@@ -3,35 +3,51 @@ name: 🐎 黑馬雷達 - 量化勝率回測引擎
 on:
   workflow_dispatch: # 🎯 允許您隨時在網頁上手動點擊執行
   schedule:
-    - cron: '0 2 * * 6' # ⏰ 台灣時間每週六早上 10:00 自動執行一次
+    - cron: '0 2 * * 6' # ⏰ UTC 週六 02:00 = 台灣時間週六早上 10:00
+
+permissions:
+  contents: write
+
+# 與掃描、名單更新共用同一群組：寫 repo 的工作同時只跑一個
+concurrency:
+  group: stock-lab-data-write
+  cancel-in-progress: false
 
 jobs:
   run-backtest-engine:
     runs-on: ubuntu-latest
-    
     steps:
       - name: 📥 下載最新資料庫
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: ⚙️ 建立 Python 運算環境
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: 📦 安裝量化套件
+        # 最小子集，版本範圍與 requirements.txt 同步。
+        # 回測已不讀雲端自選股，不需要 gspread / 環境變數。
         run: |
           python -m pip install --upgrade pip
-          pip install pandas yfinance
+          pip install "pandas>=2.2,<4" "numpy>=2.0,<3" "yfinance>=1.9,<1.10"
 
-      - name: 🚀 執行未來績效回補腳本
+      - name: 🚀 執行回測腳本
         run: python backtest_processor.py
 
       - name: 💾 自動存檔並推回 GitHub
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action Bot"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          # 原始 signal_history.csv 唯讀，只提交回測報表
           git add signal_history_backtest.csv
-          git add signal_history.csv signal_history_backtest.csv
-          # 如果資料有更新就 commit，沒有變動就略過，不會報錯
-          git commit -m "📊 自動更新量化回測報表 [skip ci]" || echo "No changes to commit"
-          git push
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "📊 自動更新量化回測報表 [skip ci]"
+            for i in 1 2 3; do
+              git pull --rebase origin main && git push origin main && break
+              echo "push 失敗，10 秒後重試 ($i/3)"
+              sleep 10
+            done
+          fi
