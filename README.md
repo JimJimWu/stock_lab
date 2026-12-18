@@ -15,6 +15,7 @@
 * **`auto_scan.py`**: 背景無人值守自動掃描推播引擎
 * **`backtest_processor.py`**: 多週期回測引擎（原始訊號紀錄唯讀，結果寫入 `signal_history_backtest.csv`）
 * **共用模組**（app / auto_scan / 回測共用同一份判定，避免邏輯漂移）：
+* `data_layer.py`：綜合評分、結構支撐位計算
 * `signals.py`：五大訊號＋金星共振判定、優先序、Top5 挑選
 * `cloud_sync.py`：雲端合併、刪除紀錄（tombstone）、安全寫入
 * `tw_time.py`：台灣時間、交易時段、今日 K 補齊判定

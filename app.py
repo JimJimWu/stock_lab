@@ -77,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -92,7 +92,7 @@ from tw_time import (
     today_tw,
 )
 from signals import (
-    check_bull_resonance_signal as _check_bull_resonance_signal,
+    check_bull_resonance_signal,
     decide_signal,
     detect_divergence,
     detect_granville_signals,
@@ -104,6 +104,7 @@ from signals import (
     split_candidates,
     volume_flow,
 )
+from data_layer import calculate_composite_score, calculate_structural_support
 from ticker_map import suffix_candidates, ticker_candidates
 from backtest_core import (
     COST_PCT as BACKTEST_COST_PCT,
@@ -348,42 +349,6 @@ def migrate_local_to_cloud():
         st.success(f"✅ 雙向智慧同步完成！雲端已永久保存 {len(current_wl)} 檔自選股與 {len(merged_db)} 筆 AI 百科！")
     else:
         st.error("❌ 雲端同步失敗，請檢查 Secrets 設定。")
-def calculate_structural_support(data_df):
-            try:
-                if data_df is None or data_df.empty or len(data_df) < 20:
-                    fb = float(data_df['Close'].iloc[-1]) * 0.95 if data_df is not None and not data_df.empty else 0.0
-                    return round(fb, 2), "基礎價格支撐"
-
-                c_df = data_df.copy()
-                cur_c = float(c_df['Close'].iloc[-1])
-
-                # 留倉資金時間成本：20MA (月線) 與 60MA (季線) 純收盤價
-                m20 = float(c_df['Close'].tail(20).mean())
-                m60 = float(c_df['Close'].tail(60).mean()) if len(c_df) >= 60 else m20
-
-                # 計算 14 日 ATR (真實波幅) 過濾盤中當沖洗盤雜訊
-                c_df['Prev_Close'] = c_df['Close'].shift(1)
-                c_df['TR1'] = c_df['High'] - c_df['Low']
-                c_df['TR2'] = (c_df['High'] - c_df['Prev_Close']).abs()
-                c_df['TR3'] = (c_df['Low'] - c_df['Prev_Close']).abs()
-                c_df['TR'] = c_df[['TR1', 'TR2', 'TR3']].max(axis=1)
-                atr_val = float(c_df['TR'].tail(14).mean())
-
-                # 波段 ATR 吊燈防線 (近 20 日最高收盤價回推 2.5 倍 ATR)
-                high_20 = float(c_df['Close'].tail(20).max())
-                atr_sup = high_20 - (2.5 * atr_val)
-
-                if cur_c >= m60 * 1.10:
-                    sup_price = max(m60, (m20 * 0.5 + atr_sup * 0.5))
-                    desc = f"波段多頭結構｜結合 20MA留倉線 ({round(m20, 1)}元) 與 ATR波動底線 ({round(atr_sup, 1)}元)"
-                else:
-                    sup_price = m60
-                    desc = f"中長線價值中樞｜以 60MA季線實質留倉成本 ({round(m60, 1)}元) 為關鍵多空分水嶺"
-
-                return round(float(sup_price), 2), desc
-            except Exception:
-                fb = float(data_df['Close'].iloc[-1]) * 0.95 if data_df is not None and not data_df.empty else 0.0
-                return round(fb, 2), "系統預設支撐"
 
 
 # ==============================================================================
@@ -1122,39 +1087,8 @@ def send_discord_webhook(webhook_url, embed_data):
 # ==============================================================================
 # 💥 全方位評分引擎 (兼容量能爆發、量縮惜售、深水潛龍、底背離與 ⭐多指標共振)
 # ==============================================================================
-def calculate_composite_score(
-    flow_ratio,
-    volume_ratio,
-    is_long_term_growth=False,
-    is_q_dip=False,
-    signal_type="",
-):
-  if flow_ratio is None:
-    flow_ratio = 0
-  if volume_ratio is None:
-    volume_ratio = 1.0
-
-  chip_score = flow_score(flow_ratio)  # 修 P1-2：流向比正規化，權重不變
-  if (
-      "惜售" in signal_type
-      or "潛龍" in signal_type
-      or "背離" in signal_type
-      or volume_ratio < 0.7
-  ):
-    vol_score = min(max((0.7 - volume_ratio) / 0.7 * 100, 0), 100)
-  else:
-    vol_score = min(max((volume_ratio - 1.15) / (3.0 - 1.15) * 100, 0), 100)
-
-  base_score = (chip_score * 0.50) + (vol_score * 0.35)
-  # 🌟 若觸發【多指標共振】金星，直接賦予 +30 分保底動能加成，避免底部剛轉強時因前5日籌碼為負而低分漏接！
-  resonance_bonus = 30.0 if "共振" in signal_type else 0.0
-  fin_bonus = 15.0 if is_long_term_growth else (10.0 if is_q_dip else 0.0)
-  return round(min(base_score + resonance_bonus + fin_bonus, 100.0), 2)
 
 
-def check_bull_resonance_signal(df_scan):
-  """金星判定已抽到 signals.py 與回測共用，零未來函數（修 P1-9）。"""
-  return _check_bull_resonance_signal(df_scan)
 
 # --- 雷達單次掃描 (已內建 ⭐ 多指標共振金星自動捕捉) ---
 def run_single_scan_signal(sid, sname, webhook_url):
