@@ -1,9 +1,14 @@
-streamlit
-google-generativeai
-pandas
-yfinance
-plotly
-streamlit-autorefresh
-requests
-gspread
-oauth2client
+# 相依鎖版（第六批 P1-19，2026-12-18 依 PyPI 當時最新版訂定）
+# 策略：上限鎖主版本，擋破壞性改版；下限留 resolver 空間，
+# 避免 Streamlit Cloud / CI 的 Python 版本差異造成部署解析失敗。
+# yfinance 改版頻繁且程式用到 history(timeout=)、fast_info，鎖到 minor。
+streamlit>=1.60,<2          # PyPI 最新 1.68.0
+google-generativeai>=0.8,<0.9  # PyPI 最新 0.8.6，0.x 以 minor 為破壞界線
+pandas>=2.2,<4              # PyPI 最新 3.1.2
+numpy>=2.0,<3               # PyPI 最新 2.5.5；直接宣告，不再靠傳遞依賴
+yfinance>=1.9,<1.10         # PyPI 最新 1.9.0，鎖 minor
+plotly>=7.0,<8              # PyPI 最新 7.2.0
+streamlit-autorefresh>=1.0,<2  # PyPI 最新 1.0.1
+requests>=2.32,<3           # PyPI 最新 2.34.2
+gspread>=6.0,<7             # PyPI 最新 6.2.1
+oauth2client>=4.1,<5        # PyPI 最新 4.1.3
