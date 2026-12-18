@@ -15,9 +15,12 @@ from signals import (
     decide_signal,
     detect_divergence,
     detect_dragon_support,
+    flow_score,
     select_top_buy_candidates,
     split_candidates,
+    volume_flow,
 )
+from ticker_map import suffix_candidates, ticker_candidates
 from signal_log import (
     load_tracker,
     log_signal_to_csv,
@@ -60,10 +63,12 @@ def load_stock_dict():
 # 🧭 【新增】大盤位階自適應導航引擎 (^TWII 三態判定)
 # ==============================================================================
 def get_market_regime():
+    # 修 P1-5：大盤抓不到改保守模式（fail-closed），暫停突破追價，
+    # 不再預設 BULL 全開；低檔軌道維持開啟。
     default_regime = {
-        "mode": "BULL",
-        "label": "🟢 多頭順風期 (順勢進攻 + 季線潛龍雙軌模式)",
-        "allow_breakout": True,
+        "mode": "UNKNOWN",
+        "label": "⚠️ 大盤資料取得失敗，保守模式 (暫停突破追價，僅掃描低檔訊號)",
+        "allow_breakout": False,
         "allow_bottom_fish": True,
         "taiex_close": 0.0,
         "taiex_pct": 0.0
@@ -114,7 +119,7 @@ def get_market_regime():
                 "taiex_pct": diff_pct
             }
     except Exception as e:
-        print(f"⚠️ 大盤指數偵測異常，採用預設雙軌模式: {e}")
+        print(f"⚠️ 大盤指數偵測異常，採用保守模式（暫停突破）: {e}")
         return default_regime
 
 def get_stock_df(sid):
@@ -265,11 +270,7 @@ def get_financial_margin_trend(sid):
 
     raw_sid = str(sid).split('(')[0].split(' ')[0].strip()
     
-    if ".TW" in raw_sid.upper() or ".TWO" in raw_sid.upper():
-        candidate_tickers = [raw_sid]
-    else:
-        suffixes = [".TWO", ".TW"] if raw_sid in ["3595", "7853", "3081"] or len(raw_sid) == 6 else [".TW", ".TWO"]
-        candidate_tickers = [f"{raw_sid}{s}" for s in suffixes]
+    candidate_tickers = ticker_candidates(raw_sid)  # 修 P1-16：官方名單對照
 
     pure_num = raw_sid.split('.')[0]
     is_finance_sector = pure_num.startswith("28") or pure_num.startswith("58")
@@ -366,20 +367,10 @@ def get_financial_margin_trend(sid):
     _FIN_TREND_CACHE[sid] = result
     return result
 
-def get_institutional_chips(df):
-    status = "⚖️ 法人溫和觀望"
-    if df is not None and not df.empty and len(df) >= 10:
-        df_temp = df.copy()
-        df_temp['Price_Diff'] = df_temp['Close'].diff()
-        df_temp['Net_Force_Vol'] = df_temp.apply(
-            lambda r: r['Volume'] if r['Price_Diff'] > 0 else (-r['Volume'] if r['Price_Diff'] < 0 else 0.0), axis=1
-        )
-        net_5d = round(df_temp['Net_Force_Vol'].tail(5).sum(), 1)
-        if net_5d > 500:
-            status = f"🚀 **主力強烈鎖碼進貨 (+{net_5d}張)**"
-        elif net_5d < -500:
-            status = f"⚠️ __**主力高檔調節倒貨 ({net_5d}張)**__"
-    return status
+def get_volume_flow_status(df):
+    """量能流向顯示文字（修 P1-2：正規化流向比，非法人買賣超）。"""
+    return volume_flow(df)["status"]
+
 
 def send_discord_webhook(webhook_url, embed_data):
     """回傳是否成功；失敗/429 由 signal_log 有限重試（修 P1-15）。"""
@@ -389,18 +380,18 @@ def send_discord_webhook(webhook_url, embed_data):
     return ok
 
 def calculate_composite_score(
-    net_5d,
+    flow_ratio,
     volume_ratio,
     is_long_term_growth=False,
     is_q_dip=False,
     signal_type="",
 ):
-  if net_5d is None:
-    net_5d = 0
+  if flow_ratio is None:
+    flow_ratio = 0
   if volume_ratio is None:
     volume_ratio = 1.0
 
-  chip_score = min(max((net_5d / 3000.0) * 100, 0), 100)
+  chip_score = flow_score(flow_ratio)  # 修 P1-2：流向比正規化，權重不變
 
   if (
       "惜售" in signal_type
@@ -442,9 +433,9 @@ def scan_and_notify(
   fin_trend = None
 
   if market_regime is None:
-    market_regime = {
-        "mode": "BULL",
-        "allow_breakout": True,
+    market_regime = {  # 修 P1-5：未傳入 regime 時保守模式
+        "mode": "UNKNOWN",
+        "allow_breakout": False,
         "allow_bottom_fish": True,
     }
 
@@ -494,7 +485,12 @@ def scan_and_notify(
 
       if inst_val < 3.0:
         return False
-      if eps_val == "N/A" or float(eps_val) <= 0:
+      # 修 P1-5：EPS 缺值/NaN 視為未通過，不再因 NaN 比較為 False 而放行
+      try:
+        eps_num = float(eps_val)
+      except (TypeError, ValueError):
+        return False
+      if eps_num != eps_num or eps_num <= 0:
         return False
 
       is_rev_ok = rev_growth != "N/A" and float(rev_growth) > 0
@@ -502,8 +498,10 @@ def scan_and_notify(
         fin_trend = get_financial_margin_trend(sid)
         if not fin_trend["is_long_term_growth"]:
           return False
-    except Exception:
-      pass
+    except Exception as e:
+      # 修 P1-5：濾網異常改 fail-closed，記錄原因並跳過，不再默默放行
+      print(f"⚠️ 前置濾網異常，跳過 {sid} ({sname}): {e}")
+      return False
 
   # === 數據計算 ===
   clean_prices = get_yahoo_web_quote_from_df(sid, df_scan)
@@ -525,16 +523,8 @@ def scan_and_notify(
       "(大戶鎖碼)" if inst_val > 25 else "(散戶主導)"
   )
 
-  df_temp = df_scan.copy()
-  df_temp["Price_Diff"] = df_temp["Close"].diff()
-  df_temp["Net_Force_Vol"] = df_temp.apply(
-      lambda r: r["Volume"]
-      if r["Price_Diff"] > 0
-      else (-r["Volume"] if r["Price_Diff"] < 0 else 0.0),
-      axis=1,
-  )
-  net_5d = round(df_temp["Net_Force_Vol"].tail(5).sum(), 1)
-  chip_flow_status = get_institutional_chips(df_scan)
+  flow = volume_flow(df_scan)  # 修 P1-2：正規化量能流向比
+  chip_flow_status = flow["status"]
 
   weighted_support, _ = calculate_structural_support(df_scan)
   support_text = (
@@ -556,7 +546,7 @@ def scan_and_notify(
 
   # 🌟 檢查是否觸發 K 線圖上的【⭐ 多指標共振金星】
   has_star, star_msg = check_bull_resonance_signal(df_scan)
-  chip_dumping = "倒貨" in chip_flow_status
+  chip_dumping = flow["is_outflow"]
 
   decision = decide_signal(
       vol_ratio=vol_ratio,
@@ -589,7 +579,7 @@ def scan_and_notify(
       fin_trend = get_financial_margin_trend(sid)
 
     score = calculate_composite_score(
-        net_5d,
+        flow["ratio"],
         vol_ratio,
         is_long_term_growth=fin_trend["is_long_term_growth"],
         is_q_dip=fin_trend["is_q_dip_opportunity"],
@@ -656,14 +646,14 @@ def scan_and_notify(
                 "inline": False,
             },
             {
-                "name": "📈 趨勢與內部籌碼真相",
+                "name": "📈 趨勢與量能流向",
                 "value": (
-                    f"技術趨勢：`{ma_status}`\n資金流向：{chip_flow_status}"
+                    f"技術趨勢：`{ma_status}`\n量能流向：{chip_flow_status}"
                 ),
                 "inline": False,
             },
             {
-                "name": "👥 法人籌碼動態",
+                "name": "👥 法人持股（Yahoo）",
                 "value": f"`{chip_info}`",
                 "inline": False,
             },

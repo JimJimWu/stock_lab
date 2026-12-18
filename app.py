@@ -77,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -95,11 +95,14 @@ from signals import (
     check_bull_resonance_signal as _check_bull_resonance_signal,
     decide_signal,
     detect_divergence,
+    flow_score,
     golden_star_series,
     detect_dragon_support,
     select_top_buy_candidates,
     split_candidates,
+    volume_flow,
 )
+from ticker_map import suffix_candidates, ticker_candidates
 from backtest_core import (
     COST_PCT as BACKTEST_COST_PCT,
     SOURCE_BACKFILLED,
@@ -606,48 +609,27 @@ def generate_ai_insights(company_name, summary):
     }
 
 # ==============================================================================
-# 📊 【V41.0 三大法人與主力大戶籌碼估算引擎】
+# 📊 量能流向卡（修 P1-2：正規化流向比，非三大法人買賣超）
 # ==============================================================================
-def get_institutional_chips(sid, df):
-    result = {
+def get_volume_flow_card(df):
+    f5 = volume_flow(df, days=5)
+    f10 = volume_flow(df, days=10)
+    if f5["is_inflow"]:
+        status, card, note = "🚀 【量能強流入】", "success", "近 5 日漲日量明顯大於跌日量，量能偏多。"
+    elif f5["is_outflow"]:
+        status, card, note = "⚠️ 【量能強流出・倒貨型態】", "error", "近 5 日跌日量明顯大於漲日量，拉高不宜盲目追進。"
+    else:
+        status, card, note = "⚖️ 【量能流向溫和】", "info", "近 5 日漲跌日量能接近，無明顯方向。"
+    return {
         "status": "success",
-        "inst_status": "⚖️ 【法人籌碼溫和觀望】",
-        "inst_card_type": "info",
-        "net_buy_5d": "0 張",
-        "net_buy_10d": "0 張",
-        "major_force_status": "🟢 法人無大動作，目前走勢由大戶防護線撐腰。",
-        "institutional_pct": "0.0%"
+        "inst_status": status,
+        "inst_card_type": card,
+        "net_buy_5d": f"流向比 {f5['ratio'] * 100:+.0f}%（淨量能差 {f5['net']:+.0f} 張）",
+        "net_buy_10d": f"流向比 {f10['ratio'] * 100:+.0f}%（淨量能差 {f10['net']:+.0f} 張）",
+        "major_force_status": note,
+        "flow_ratio": f5["ratio"],
+        "is_outflow": f5["is_outflow"],
     }
-    
-    if df is not None and not df.empty and len(df) >= 10:
-        df_temp = df.copy()
-        df_temp['Price_Diff'] = df_temp['Close'].diff()
-        
-        df_temp['Net_Force_Vol'] = df_temp.apply(
-            lambda r: r['Volume'] if r['Price_Diff'] > 0 else (-r['Volume'] if r['Price_Diff'] < 0 else 0.0),
-            axis=1
-        )
-        
-        net_5d = round(df_temp['Net_Force_Vol'].tail(5).sum(), 1)
-        net_10d = round(df_temp['Net_Force_Vol'].tail(10).sum(), 1)
-        
-        result["net_buy_5d"] = f"+{net_5d} 張" if net_5d >= 0 else f"{net_5d} 張"
-        result["net_buy_10d"] = f"+{net_10d} 張" if net_10d >= 0 else f"{net_10d} 張"
-        
-        if net_5d > 500:
-            result["inst_status"] = "🚀 【三大法人與主力強烈鎖碼】"
-            result["inst_card_type"] = "success"
-            result["major_force_status"] = "🔥 主力大戶急速拉高進貨，強烈多頭防線成立！"
-        elif net_5d < -500:
-            result["inst_status"] = "⚠️ 【法人與主力高檔調節倒貨】"
-            result["inst_card_type"] = "error"
-            result["major_force_status"] = "⚡ 主力大戶大舉提款出貨，拉高不宜盲目追進！"
-        else:
-            result["inst_status"] = "⚖️ 【法人與主力溫和洗盤】"
-            result["inst_card_type"] = "info"
-            result["major_force_status"] = "🟢 法人無大動作，目前走勢由大戶防護線撐腰。"
-            
-    return result
 
 # ==============================================================================
 # 🎨 【V41.0 美式機構級暗色交易卡片渲染器】
@@ -834,7 +816,7 @@ def _fetch_stock_df(sid):
     # 🌟 加上 .split('.')[0]，確保傳入 3481.TW 或 6187.TWO 時自動還原為純數字 3481 與 6187
     sid = str(sid).split("(")[0].split(" ")[0].split(".")[0].strip()
     default_df = pd.DataFrame()
-    suffixes = [".TWO", ".TW"] if sid in ["3595", "7853", "3081"] or len(sid) == 6 else [".TW", ".TWO"]
+    suffixes = suffix_candidates(sid)  # 修 P1-16：官方名單對照
         
     for suffix in suffixes:
         try:
@@ -976,7 +958,7 @@ def _ticker_candidates(sid):
     sid = str(sid).split('(')[0].split(' ')[0].strip()
     if ".TW" in sid.upper() or ".TWO" in sid.upper():
         return [sid]
-    suffixes = [".TWO", ".TW"] if sid in ["3595", "7853", "3081"] or len(sid) == 6 else [".TW", ".TWO"]
+    suffixes = suffix_candidates(sid)  # 修 P1-16：官方名單對照
     return [f"{sid}{s}" for s in suffixes]
 
 
@@ -1223,18 +1205,18 @@ def send_discord_webhook(webhook_url, embed_data):
 # 💥 全方位評分引擎 (兼容量能爆發、量縮惜售、深水潛龍、底背離與 ⭐多指標共振)
 # ==============================================================================
 def calculate_composite_score(
-    net_5d,
+    flow_ratio,
     volume_ratio,
     is_long_term_growth=False,
     is_q_dip=False,
     signal_type="",
 ):
-  if net_5d is None:
-    net_5d = 0
+  if flow_ratio is None:
+    flow_ratio = 0
   if volume_ratio is None:
     volume_ratio = 1.0
 
-  chip_score = min(max((net_5d / 3000.0) * 100, 0), 100)
+  chip_score = flow_score(flow_ratio)  # 修 P1-2：流向比正規化，權重不變
   if (
       "惜售" in signal_type
       or "潛龍" in signal_type
@@ -1288,20 +1270,8 @@ def run_single_scan_signal(sid, sname, webhook_url):
       "(大戶鎖碼)" if inst_val > 25 else "(散戶主導)"
   )
 
-  df_temp = df_scan.copy()
-  df_temp["Price_Diff"] = df_temp["Close"].diff()
-  df_temp["Net_Force_Vol"] = df_temp.apply(
-      lambda r: r["Volume"]
-      if r["Price_Diff"] > 0
-      else (-r["Volume"] if r["Price_Diff"] < 0 else 0.0),
-      axis=1,
-  )
-  net_5d = round(df_temp["Net_Force_Vol"].tail(5).sum(), 1)
-  chip_flow_status = "⚖️ 法人溫和觀望"
-  if net_5d > 500:
-    chip_flow_status = f"🚀 **主力強烈鎖碼進貨 (+{net_5d}張)**"
-  elif net_5d < -500:
-    chip_flow_status = f"⚠️ __**主力高檔調節倒貨 ({net_5d}張)**__"
+  flow = volume_flow(df_scan)  # 修 P1-2：正規化量能流向比
+  chip_flow_status = flow["status"]
 
   weighted_support, _ = calculate_structural_support(df_scan)
   support_text = (
@@ -1319,14 +1289,20 @@ def run_single_scan_signal(sid, sname, webhook_url):
   # 優先序：出貨陷阱 > 金星 > 潛龍 > 突破 > 惜售 > 背離
   # 陷阱為獨立警示，金星只能附加註記、不能取消陷阱；
   # 強勢突破另加價格條件（收盤 > 20MA 且 > 昨收）。
-  # 網頁版無大盤 regime 判定，allow_breakout 維持舊行為 True。
+  # 修 P1-5：網頁版接大盤天氣判定，與背景掃描一致；
+  # DANGER 或資料取得失敗（UNKNOWN）時暫停突破判定（fail-closed）。
+  try:
+      _mkt_status, _, _ = get_market_weather()
+  except Exception:
+      _mkt_status = "UNKNOWN"
+  _allow_breakout = _mkt_status in ("SAFE", "WARNING")
   has_star, star_msg = check_bull_resonance_signal(df_scan)
-  chip_dumping = "倒貨" in chip_flow_status
+  chip_dumping = flow["is_outflow"]
 
   decision = decide_signal(
       vol_ratio=vol_ratio,
       chip_dumping=chip_dumping,
-      allow_breakout=True,
+      allow_breakout=_allow_breakout,
       current_price=current_price,
       prev_close=prev_price,
       ma20=last.get("MA20"),
@@ -1351,7 +1327,7 @@ def run_single_scan_signal(sid, sname, webhook_url):
   if signals_triggered:
     fin_trend = get_financial_margin_trend(sid)
     score = calculate_composite_score(
-        net_5d,
+        flow["ratio"],
         vol_ratio,
         is_long_term_growth=fin_trend["is_long_term_growth"],
         is_q_dip=fin_trend["is_q_dip_opportunity"],
@@ -1413,14 +1389,14 @@ def run_single_scan_signal(sid, sname, webhook_url):
                 "inline": False,
             },
             {
-                "name": "📈 趨勢與內部籌碼真相",
+                "name": "📈 趨勢與量能流向",
                 "value": (
-                    f"技術趨勢：`{ma_status}`\n資金流向：{chip_flow_status}"
+                    f"技術趨勢：`{ma_status}`\n量能流向：{chip_flow_status}"
                 ),
                 "inline": False,
             },
             {
-                "name": "👥 法人籌碼動態",
+                "name": "👥 法人持股（Yahoo）",
                 "value": f"`{chip_info}`",
                 "inline": False,
             },
@@ -1818,7 +1794,7 @@ def render_backtest_dashboard():
                 <div>
                     <strong>🚨【強勢突破】</strong>
                     <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【量比 >= 1.15 倍 且無主力倒貨】&#10;量能爆發且籌碼集中，代表主力發起短線攻勢。&#10;💡 操作建議：適合短打追價，若 T+1~T+3 勝率見頂應即時分批停利。">❓</span>
+                          title="【量比 >= 1.15 倍 且無量能強流出】&#10;量能爆發且流向偏多。&#10;💡 操作建議：適合短打追價，若 T+1~T+3 勝率見頂應即時分批停利。">❓</span>
                 </div>
                 <div>
                     <strong>💎【大戶惜售】</strong>
@@ -1833,7 +1809,7 @@ def render_backtest_dashboard():
                 <div>
                     <strong>🐉【深水區潛龍】</strong>
                     <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【回測 60MA 季線 / 240MA 年線 + 極致量縮 + RSI <= 35】&#10;測試長線莊家成本線且無主力倒貨，通常具備強大防禦彈力。&#10;💡 操作建議：安全低階位階，停損空間小、波段盈虧比極佳。">❓</span>
+                          title="【回測 60MA 季線 / 240MA 年線 + 極致量縮 + RSI <= 35】&#10;回測長線支撐且無量能強流出，通常具備強大防禦彈力。&#10;💡 操作建議：安全低階位階，停損空間小、波段盈虧比極佳。">❓</span>
                 </div>
                 <div>
                     <strong>💀【出貨陷阱】</strong>
@@ -2061,7 +2037,7 @@ with st.sidebar:
         help="跳轉至 Goodinfo 查看融資、融券餘額與券資比變化。"
     )
     chip_col2.link_button(
-        "🏦 三大法人", 
+        "🏦 三大法人（Goodinfo）", 
         f"https://goodinfo.tw/tw/ShowBuySaleChart.asp?STOCK_ID={target_sid}", 
         use_container_width=True, 
         type="primary",
@@ -2714,18 +2690,18 @@ if df is not None and not df.empty:
     # 🌟 【第 3 層：全寬深度決策戰情室】
     # ==============================================================================
     st.divider()
-    st.subheader("📊 籌碼流向、基本面毛利與實戰決策")
+    st.subheader("📊 量能流向、基本面毛利與實戰決策")
     
     col_chip_card, col_fin_card = st.columns(2)
     
     with col_chip_card:
-        chip_results = get_institutional_chips(clean_sid, df)
+        chip_results = get_volume_flow_card(df)
         custom_diagnostic_card(
             chip_results["inst_status"],
-            "【三大法人資金與籌碼流向診斷】\n\n"
-            f"🚀 近 5 日主力籌碼淨向： {chip_results['net_buy_5d']}\n"
-            f"📊 近 10 日主力籌碼淨向： {chip_results['net_buy_10d']}\n\n"
-            f"💡 籌碼解讀： {chip_results['major_force_status']}",
+            "【量能流向診斷（漲跌日量能差正規化，非法人買賣超）】\n\n"
+            f"🚀 近 5 日量能流向： {chip_results['net_buy_5d']}\n"
+            f"📊 近 10 日量能流向： {chip_results['net_buy_10d']}\n\n"
+            f"💡 解讀： {chip_results['major_force_status']}",
             chip_results["inst_card_type"]
         )
 
@@ -3018,7 +2994,7 @@ if df is not None and not df.empty:
 
     # 2. 觸發生成新報告按鈕
     if st.button("🧠 召喚黑馬 AI 戰略官：產出今日買賣決策報告 (消耗 1 次額度)", use_container_width=True):
-        with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 主力籌碼 + 跨年毛利】進行深度推演..."):
+        with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
             try:
                 ai_model = genai.GenerativeModel("gemini-2.5-flash")
                 inst_hold_val = a_data.get('法人持股', 0) if a_data else 0
@@ -3029,7 +3005,7 @@ if df is not None and not df.empty:
                 - 標的：{display_name}，現價：{current_price} 元（漲跌：{diff_pct}%）
                 - 均線與指標：5MA={ma5_val}, 20MA={ma20_val} (月線乖離率 {bias_20}%), 60MA={ma60_val}, RSI={rsi_val}, 均線糾結度={ma_spread_pct}%
                 - 量價與防線：今日量比={round(vol_ratio, 2)}x ({vol_diag_msg})，關鍵結構支撐={weighted_support}元，盈虧比=1:{rr_ratio}
-                - 籌碼流向：近5日主力淨向={chip_results['net_buy_5d']} ({chip_results['inst_status']})，法人持股={round(inst_hold_val, 1) if isinstance(inst_hold_val, (int, float)) else 0}%
+                - 量能流向（非法人買賣超）：近5日{chip_results['net_buy_5d']} ({chip_results['inst_status']})，法人持股={round(inst_hold_val, 1) if isinstance(inst_hold_val, (int, float)) else 0}%
                 - 財報與毛利趨勢：{fin_trend['status_tag']}，歷年毛利={ann_gm_text}，營業利益率={fin_trend['latest_opm']}%，診斷={fin_trend['diagnosis_text']}
                 
                 請以繁體中文輸出 3 點結論（不超過 250 字，嚴禁模糊推測）：

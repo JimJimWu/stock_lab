@@ -28,6 +28,7 @@ from backtest_core import (
     count_bad_csv_lines,
     summarize_win_rates,
 )
+from ticker_map import suffix_candidates
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STABLE_EPOCH_DATE = "2026-12-18"   # V46 紀元起點（舊資料封存於 archive/pre-v46-2026-12-18/）
@@ -56,11 +57,7 @@ def _download_adjusted(pure_sid, cache):
     """下載 auto_adjust=True 還原序列（進場/出場同口徑，P1-8）。"""
     if pure_sid in cache:
         return cache[pure_sid]
-    suffixes = (
-        [".TWO", ".TW"]
-        if pure_sid in ["3595", "7853", "3081"] or len(pure_sid) == 6
-        else [".TW", ".TWO"]
-    )
+    suffixes = suffix_candidates(pure_sid)  # 修 P1-16：官方名單對照
     stock_data = pd.DataFrame()
     for sfx in suffixes:
         try:
