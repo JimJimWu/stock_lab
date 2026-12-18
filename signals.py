@@ -302,3 +302,99 @@ def flow_score(ratio):
     if ratio is None:
         ratio = 0.0
     return min(max((float(ratio) / FLOW_SCORE_FULL_RATIO) * 100, 0), 100)
+
+
+# --- 葛蘭碧八條（第九批補完①⑤⑥⑦；附加標註，不影響主訊號/評分/Top5）---
+GRANVILLE_RULES = [
+    ("G1_BUY", "①", "買進", "均線止跌轉平，股價向上突破 20MA"),
+    ("G2_BUY", "②", "買進", "回檔 20MA 獲支撐"),
+    ("G3_BUY", "③", "買進", "短暫跌破 20MA 後迅速站回"),
+    ("G4_REBOUND", "④", "買進", "負乖離過大，超跌反彈觀察"),
+    ("G5_SELL", "⑤", "賣出", "均線仍上揚，股價跌破 20MA"),
+    ("G6_SELL", "⑥", "賣出", "均線下彎，反彈至 20MA 附近受阻"),
+    ("G7_SELL", "⑦", "賣出", "均線下彎，短暫站上後又跌回 20MA 下"),
+    ("G8_WARN", "⑧", "警示", "正乖離過大，超漲防回檔"),
+]
+
+
+def detect_granville_signals(df_kline):
+    """葛蘭碧八條判定（儀表板顯示＋掃描附加標註共用）。
+
+    回傳 list[dict]：code/num/category/badge/detail/color。
+    ②③④⑧定義與原 app.py 版一致；①⑤⑥⑦為第九批補齊。
+    本函式只做標註，不參與主訊號優先序、評分或 Top5。
+    """
+    out = []
+    if df_kline is None or len(df_kline) < 25:
+        return out
+    try:
+        df = df_kline.copy()
+        if "MA20" not in df.columns:
+            df["MA20"] = df["Close"].rolling(window=20).mean()
+        today, yesterday = df.iloc[-1], df.iloc[-2]
+        curr_close, curr_open = float(today["Close"]), float(today["Open"])
+        curr_ma20, prev_ma20 = float(today["MA20"]), float(yesterday["MA20"])
+        prev_close = float(yesterday["Close"])
+        if curr_ma20 <= 0 or prev_ma20 <= 0:
+            return out
+        ma5_ago = float(df["MA20"].iloc[-6])
+    except Exception:
+        return out
+    bias_20 = (curr_close - curr_ma20) / curr_ma20 * 100
+    ma_rising = curr_ma20 >= prev_ma20 * 0.999
+    ma_falling = curr_ma20 < prev_ma20 * 0.999
+    try:
+        vol_ma20 = float(df["Volume"].rolling(20).mean().iloc[-1])
+        vol_contracted = float(today["Volume"]) < vol_ma20 * 0.85
+    except Exception:
+        vol_contracted = False
+
+    def add(code, badge, detail, color):
+        meta = {r[0]: r for r in GRANVILLE_RULES}[code]
+        out.append({"code": code, "num": meta[1], "category": meta[2],
+                    "badge": badge, "detail": detail, "color": color})
+
+    # ① 均線由跌轉平/上揚（5 日前 MA 高於昨日、今日止跌），股價突破 MA
+    if (prev_close <= prev_ma20 and curr_close > curr_ma20 and ma_rising
+            and ma5_ago > prev_ma20 and curr_close > curr_open):
+        add("G1_BUY", "🟢 葛蘭碧 ① 號：均線止跌突破",
+            f"20MA 下跌後止跌走平，股價向上突破月線（乖離率 {bias_20:.1f}%），趨勢反轉買點。", "#00E676")
+    # ② 原定義
+    if ma_rising and curr_close >= curr_ma20 and -0.5 <= bias_20 <= 2.0:
+        add("G2_BUY", "🟢 葛蘭碧 ② 號：回檔月線支撐",
+            f"股價拉回 20MA (乖離率 {bias_20:.1f}%) 止跌守穩，均線上揚具備助漲力道。"
+            + ("（符合量縮惜售特性）" if vol_contracted else ""), "#00E676")
+    # ③ 原定義（排除①已涵蓋的均線止跌情境，避免重複標註）
+    if (prev_close < prev_ma20 and curr_close > curr_ma20 and curr_close > curr_open
+            and not any(s["code"] == "G1_BUY" for s in out)):
+        add("G3_BUY", "⚡ 葛蘭碧 ③ 號：假跌破強勢站回",
+            "短暫摜破 20MA 後今日迅速收復失土，主力洗盤完成，維持偏多格局。", "#FFD600")
+    # ④ 原定義
+    if bias_20 <= -12.0:
+        add("G4_REBOUND", "❄️ 葛蘭碧 ④ 號：月線負乖離超跌",
+            f"20MA 負乖離達 {bias_20:.1f}%，短線恐慌殺盤過度，留意技術性反彈機會。", "#00B0FF")
+    # ⑤ 均線仍上揚/走平，股價跌破 MA
+    if prev_close >= prev_ma20 and curr_close < curr_ma20 and ma_rising:
+        add("G5_SELL", "🔴 葛蘭碧 ⑤ 號：跌破上揚月線",
+            f"股價跌破仍上揚的 20MA（乖離率 {bias_20:.1f}%），多頭結構轉弱，留意減碼。", "#FF5252")
+    # ⑥ 均線下彎，反彈至 MA 附近（乖離 -2%~0）仍收在 MA 下
+    if ma_falling and curr_close < curr_ma20 and -2.0 <= bias_20 < 0:
+        add("G6_SELL", "🔴 葛蘭碧 ⑥ 號：反彈月線受阻",
+            f"20MA 下彎中，股價反彈至月線附近（乖離率 {bias_20:.1f}%）仍無法站上，壓力未解。", "#FF5252")
+    # ⑦ 均線下彎，昨日短暫站上、今日跌回 MA 下
+    if ma_falling and prev_close > prev_ma20 and curr_close < curr_ma20:
+        add("G7_SELL", "🔴 葛蘭碧 ⑦ 號：站上月線又跌回",
+            f"20MA 下彎中短暫站上後又跌回月線下（乖離率 {bias_20:.1f}%），假突破，空方格局未改。", "#FF5252")
+    # ⑧ 原定義
+    if bias_20 >= 12.0:
+        add("G8_WARN", "⚠️ 葛蘭碧 ⑧ 號：月線正乖離超漲",
+            f"目前 20MA 正乖離達 {bias_20:.1f}%，短線過熱，切忌盲目追高，謹防拉回修正。", "#FF9100")
+    return out
+
+
+def granville_annotation(df_kline):
+    """掃描附加標註文字，如「同時符合葛蘭碧②⑧」；無觸發回空字串。"""
+    hits = detect_granville_signals(df_kline)
+    if not hits:
+        return ""
+    return "同時符合葛蘭碧" + "".join(s["num"] for s in hits)

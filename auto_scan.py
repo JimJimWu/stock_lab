@@ -16,6 +16,7 @@ from signals import (
     detect_divergence,
     detect_dragon_support,
     flow_score,
+    granville_annotation,
     select_top_buy_candidates,
     split_candidates,
     volume_flow,
@@ -606,7 +607,8 @@ def scan_and_notify(
         f"🔗 [點擊前往 Yahoo 股市查看"
         f" {sname}](https://tw.stock.yahoo.com/quote/{sid})\n\n"
     )
-    alert_description += f"**表面型態**：**`{status_msg}`**"
+    _gv = granville_annotation(df_scan)
+    alert_description += f"**表面型態**：**`{status_msg}`**" + (f"｜{_gv}" if _gv else "")
 
     now_time = now_tw().strftime("%m/%d %H:%M")
 
