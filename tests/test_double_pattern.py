@@ -33,7 +33,7 @@ class TestDoublePattern(unittest.TestCase):
     def test_w_bottom_confirmed(self):
         # 前段下跌 120->100，雙底 100/101，頸線約 110，現價 112 突破
         closes = interp([(0, 120), (15, 100), (25, 110), (35, 101), (45, 112)])
-        vols = [1000] * len(closes)
+        vols = [2000] * 20 + [800] * (len(closes) - 20)
         vols[-1] = 2000
         hits = detect_double_patterns(make_df(closes, vols))
         w = [h for h in hits if h["type"] == "W_BOTTOM"]
@@ -43,7 +43,8 @@ class TestDoublePattern(unittest.TestCase):
 
     def test_m_top_confirmed(self):
         closes = interp([(0, 80), (15, 100), (25, 90), (35, 99), (45, 88)])
-        hits = detect_double_patterns(make_df(closes))
+        vols = [2000] * 20 + [800] * (len(closes) - 20)
+        hits = detect_double_patterns(make_df(closes, vols))
         m = [h for h in hits if h["type"] == "M_TOP"]
         assert m and m[0]["status"] == "CONFIRMED"
         assert m[0]["target"] < m[0]["neckline"]
@@ -60,6 +61,13 @@ class TestDoublePattern(unittest.TestCase):
         hits = detect_double_patterns(make_df(closes))
         assert not [h for h in hits if h["type"] == "W_BOTTOM"]
 
+
+    def test_w_bottom_no_volume_breakout_is_forming(self):
+        closes = interp([(0, 120), (15, 100), (25, 110), (35, 101), (45, 112)])
+        vols = [2000] * 20 + [800] * (len(closes) - 20)
+        hits = detect_double_patterns(make_df(closes, vols))
+        w = [h for h in hits if h["type"] == "W_BOTTOM"]
+        assert w and w[0]["status"] == "FORMING"
 
     def test_insufficient_data(self):
         assert detect_double_patterns(make_df([100] * 10)) == []

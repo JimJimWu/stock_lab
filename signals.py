@@ -424,7 +424,7 @@ def _dp_pivots(values, kind):
     return merged
 
 
-def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
+def detect_double_patterns(df_kline, lookback=60, tolerance=0.035, min_trend_pct=0.08):
     """偵測 W底 / M頂，回傳 list[dict]（可能同時有兩種型態）。
 
     純顯示輔助：不參與主訊號、評分、Top5、推播或回測。
@@ -433,7 +433,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
     頸線突破/跌破量能分級、W 與 M 同時成立都回傳不互相蓋掉。
     本模組維持零 import，純 python 實作。
     """
-    if df_kline is None or len(df_kline) < 30:
+    if df_kline is None or len(df_kline) < 40:
         return []
     try:
         sub = df_kline.tail(lookback)
@@ -444,7 +444,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
     except Exception:
         return []
     n = len(closes)
-    if n < 30 or closes[-1] <= 0:
+    if n < 40 or closes[-1] <= 0:
         return []
     curr_close = closes[-1]
     prev5 = vols[-6:-1]
@@ -464,7 +464,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
     for a in range(len(troughs)):
         for b in range(a + 1, len(troughs)):
             (i1, v1), (i2, v2) = troughs[a], troughs[b]
-            if i2 - i1 < 5 or n - 1 - i2 > 25:
+            if i1 < 5 or i2 - i1 < 5 or n - 1 - i2 > 25:
                 continue
             if abs(v1 - v2) / max(v1, 1e-6) > tolerance:
                 continue
@@ -473,11 +473,16 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
             height = neckline - base_low
             if height / max(base_low, 1e-6) < 0.03:
                 continue
-            # 前段跌勢：第一底前 20 根內高點到第一底跌幅 >= 5%
+            # 前段跌勢（嚴格濾網）：底①前 20 日最高到低點跌幅 >= 8%
             prior_high = max(highs[max(0, i1 - 20):i1 + 1])
-            if (prior_high - v1) / max(prior_high, 1e-6) < 0.05:
+            if (prior_high - v1) / max(prior_high, 1e-6) < min_trend_pct:
                 continue
             if not (neckline * 0.97 <= curr_close <= neckline * 1.08):
+                continue
+            if curr_close > neckline * 1.03 and not is_vol_burst:
+                continue  # 無量站上頸線 3% 以上不算蓄勢、也不算確立
+                continue
+            if vol_around(i2) >= vol_around(i1):  # 第二底 3 日均量須小於第一底
                 continue
             score = i2 + height / max(base_low, 1e-6) * 100
             if best_w is None or score > best_w[0]:
@@ -486,16 +491,16 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
         _, i1, v1, i2, v2, neckline, height = best_w
         target = round(neckline + height, 2)
         neck_r = round(neckline, 2)
-        confirmed = curr_close > neckline
-        shrink = vol_around(i2) < vol_around(i1) * 0.9
-        shrink_note = "第二底量縮，賣壓衰竭" if shrink else "第二底未明顯量縮"
+        confirmed = curr_close > neckline and is_vol_burst  # 硬性量比 >= 1.15 才算突破確立
+        shrink_note = "第二底量縮，賣壓衰竭"
         if confirmed:
             badge, color, status = "🔥 雙重底 (W底) 突破確立", "#00E676", "CONFIRMED"
-            vol_note = (f"突破放量（量比 {vol_ratio}x），確認度較高" if is_vol_burst
-                        else f"量能溫和（量比 {vol_ratio}x，留意假突破）")
+            vol_note = f"突破放量（量比 {vol_ratio}x），確認度較高"
         else:
             badge, color, status = "👀 雙重底 (W底) 蓄勢挑戰頸線", "#38BDF8", "FORMING"
-            vol_note = f"目前量比 {vol_ratio}x（待帶量突破 {neck_r} 元確認）"
+            vol_note = (f"已站上頸線但量比 {vol_ratio}x 未達 1.15，無量突破只算蓄勢，留意假突破"
+                        if curr_close > neckline else
+                        f"目前量比 {vol_ratio}x（待帶量突破 {neck_r} 元確認）")
         results.append({
             "type": "W_BOTTOM", "status": status, "badge": badge, "color": color,
             "neckline": neck_r, "target": target,
@@ -514,7 +519,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
     for a in range(len(peaks)):
         for b in range(a + 1, len(peaks)):
             (i1, v1), (i2, v2) = peaks[a], peaks[b]
-            if i2 - i1 < 5 or n - 1 - i2 > 25:
+            if i1 < 5 or i2 - i1 < 5 or n - 1 - i2 > 25:
                 continue
             if abs(v1 - v2) / max(v1, 1e-6) > tolerance:
                 continue
@@ -523,11 +528,13 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
             height = top_high - neckline
             if height / max(neckline, 1e-6) < 0.03:
                 continue
-            # 前段漲勢：第一頂前 20 根內低點到第一頂漲幅 >= 5%
+            # 前段漲勢（嚴格濾網）：頂①前 20 日最低到高點漲幅 >= 8%
             prior_low = min(lows[max(0, i1 - 20):i1 + 1])
-            if (v1 - prior_low) / max(prior_low, 1e-6) < 0.05:
+            if (v1 - prior_low) / max(prior_low, 1e-6) < min_trend_pct:
                 continue
             if not (neckline * 0.92 <= curr_close <= neckline * 1.03):
+                continue
+            if vol_around(i2) >= vol_around(i1):  # 第二頂 3 日均量須小於第一頂
                 continue
             score = i2 + height / max(neckline, 1e-6) * 100
             if best_m is None or score > best_m[0]:
@@ -537,8 +544,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
         target = round(max(neckline - height, 0.01), 2)
         neck_r = round(neckline, 2)
         confirmed = curr_close < neckline
-        shrink = vol_around(i2) < vol_around(i1) * 0.9
-        shrink_note = "第二頂量縮，追價力道衰竭" if shrink else "第二頂未明顯量縮"
+        shrink_note = "第二頂量縮，追價力道衰竭"
         if confirmed:
             badge, color, status = "⚠️ 雙重頂 (M頂) 跌破頸線警示", "#EF4444", "CONFIRMED"
             vol_note = (f"跌破放量（量比 {vol_ratio}x，賣壓沉重）" if is_vol_burst
