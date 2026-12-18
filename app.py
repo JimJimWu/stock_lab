@@ -77,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -114,6 +114,7 @@ from backtest_core import (
     classify_sample_source,
     summarize_win_rates,
 )
+from validation import walk_forward_validation
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -1286,6 +1287,58 @@ if 'selected_sid' not in st.session_state:
 # ==============================================================================
 # 📊 獨立擴充模組：策略多週期持股勝率模擬分析儀 (V43.0 靜默清洗與實戰勝率優化版)
 # ==============================================================================
+def _render_walk_forward(samples_by_period):
+    """Walk-forward 驗證區塊：樣本依時間切段看勝率穩定性＋顯著性。
+
+    samples_by_period: {"T+5": [{"date","signal","return_pct"}, ...], ...}
+    只用即時樣本；無樣本時顯示累積中說明，不報錯。
+    """
+    st.markdown("### 🧪 Walk-forward 驗證（勝率可不可信）")
+    st.caption(
+        "白話看：把樣本依時間切成幾段，逐段看勝率穩不穩（某一段特別高、"
+        "其他段普通＝可能只是那段行情運氣好）；95% 信賴區間是勝率的合理範圍；"
+        "p 值 < 0.05 才算顯著高於 50%（排除丟銅板運氣）。"
+        "每訊號少於 30 筆標「樣本不足」，數字僅供參考、結論不可靠。"
+        "出貨陷阱之後跌才算判對，與上方勝率圖口徑一致。"
+    )
+    periods = [p for p, rows in samples_by_period.items() if rows]
+    if not periods:
+        st.info("📭 尚無即時回測樣本，Walk-forward 驗證累積中；"
+                "樣本累積到每訊號 30 筆以上後，這裡會顯示分段勝率與顯著性。")
+        return
+    default_idx = periods.index("T+5") if "T+5" in periods else 0
+    period = st.selectbox("選擇驗證持有期", periods, index=default_idx,
+                          key="wf_period")
+    result = walk_forward_validation(samples_by_period[period])
+
+    def _pct(x):
+        return "—" if x is None else f"{x * 100:.1f}%"
+
+    def _row(name, s):
+        folds = " / ".join(_pct(f["win_rate"]) for f in s["folds"]) or "—"
+        verdict = {"樣本不足": "⚠️ 樣本不足", "顯著高於 50%": "✅ 顯著高於 50%",
+                   "未顯著": "➖ 未顯著"}[s["verdict"]]
+        return {
+            "訊號": name,
+            "樣本數": s["n"],
+            "勝率": _pct(s["win_rate"]),
+            "平均報酬": ("—" if s["avg_return"] is None
+                         else f"{s['avg_return']:+.2f}%"),
+            "勝率 95% 信賴區間": f"{_pct(s['ci_low'])} ~ {_pct(s['ci_high'])}",
+            "p 值（>50%）": ("—" if s["p_value"] is None
+                             else ("<0.001" if s["p_value"] < 0.001
+                                   else f"{s['p_value']:.3f}")),
+            "分段勝率（時間序）": folds,
+            "穩定性（段間標準差）": ("—" if s["stability_std"] is None
+                                     else f"{s['stability_std'] * 100:.1f}pp"),
+            "判定": verdict,
+        }
+
+    table = [_row("整體（即時樣本）", result["overall"])]
+    table += [_row(sig, s) for sig, s in result["by_signal"].items()]
+    st.dataframe(pd.DataFrame(table), use_container_width=True, hide_index=True)
+
+
 def render_backtest_dashboard():
     def force_clean(x):
         s = str(x)
@@ -1493,6 +1546,7 @@ def render_backtest_dashboard():
                 st.info("📭 V46 紀元重置後尚無回測樣本，訊號累積中；待回測引擎執行後將以新口徑產生報表。")
             else:
                 st.warning("⚠️ 清理舊資料後，目前尚無符合條件的近期穩定回測數據。")
+            _render_walk_forward({})
             return
 
         min_date = df['日期時間'].dt.date.min()
@@ -1630,6 +1684,19 @@ def render_backtest_dashboard():
             if not summary_back.empty:
                 st.caption("⏪ 回推樣本（選股偏差，勿與即時混算）每期樣本數／勝率／平均報酬")
                 st.dataframe(summary_back, use_container_width=True, hide_index=True)
+
+        # Walk-forward 驗證：只用即時樣本（回推有選股偏差，不混算）
+        wf_samples = {}
+        for col in ordered_cols:
+            period_name = col.split(" ")[0]
+            rets = pd.to_numeric(
+                df_live[col].astype(str).str.replace('%', ''), errors='coerce')
+            wf_samples[period_name] = [
+                {"date": d, "signal": s, "return_pct": r}
+                for d, s, r in zip(df_live['日期時間'], df_live[signal_col], rets)
+                if pd.notna(r)
+            ]
+        _render_walk_forward(wf_samples)
 
         if dynamic_insights:
             insight_summary = " ｜ ".join(dynamic_insights[:3])
