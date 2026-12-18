@@ -28,9 +28,10 @@ from backtest_core import (
     count_bad_csv_lines,
     summarize_win_rates,
 )
+from ticker_map import suffix_candidates
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-STABLE_EPOCH_DATE = "2026-09-01"   # 分析起算日（僅過濾分析範圍，不刪原始檔）
+STABLE_EPOCH_DATE = "2026-12-18"   # V46 紀元起點（舊資料封存於 archive/pre-v46-2026-12-18/）
 MAX_RETENTION_DAYS = 90            # 分析保留天數（同上）
 COOLDOWN_DAYS = 5                  # 同股同訊號冷卻去重
 
@@ -56,11 +57,7 @@ def _download_adjusted(pure_sid, cache):
     """下載 auto_adjust=True 還原序列（進場/出場同口徑，P1-8）。"""
     if pure_sid in cache:
         return cache[pure_sid]
-    suffixes = (
-        [".TWO", ".TW"]
-        if pure_sid in ["3595", "7853", "3081"] or len(pure_sid) == 6
-        else [".TW", ".TWO"]
-    )
+    suffixes = suffix_candidates(pure_sid)  # 修 P1-16：官方名單對照
     stock_data = pd.DataFrame()
     for sfx in suffixes:
         try:
@@ -78,9 +75,9 @@ def _download_adjusted(pure_sid, cache):
     return stock_data
 
 
-def run_radar_backtest():
-    log_file = os.path.join(BASE_DIR, "signal_history.csv")
-    output_file = os.path.join(BASE_DIR, "signal_history_backtest.csv")
+def run_radar_backtest(log_file=None, output_file=None):
+    log_file = log_file or os.path.join(BASE_DIR, "signal_history.csv")
+    output_file = output_file or os.path.join(BASE_DIR, "signal_history_backtest.csv")
     if not os.path.exists(log_file):
         print(f"❌ 錯誤：找不到來源檔案【{log_file}】！")
         return
@@ -104,6 +101,18 @@ def run_radar_backtest():
     df = df.dropna(subset=["_dt", "觸發價格", "股票代號"])
     df = df[df["觸發價格"] > 0].sort_values("_dt").reset_index(drop=True)
     invalid_count = before - len(df)
+
+    if df.empty:
+        # V46 紀元重置後尚無樣本：寫出新口徑空報表，不讓 NaT 日期運算崩潰
+        out = df.drop(columns=["_dt"], errors="ignore").copy()
+        out["樣本來源"] = pd.Series(dtype=str)
+        for col in REWARD_COLS + MAX_GAIN_COLS:
+            out[col] = pd.Series(dtype=float)
+        out["進場日期"] = pd.Series(dtype=str)
+        out["進場價格"] = pd.Series(dtype=float)
+        atomic_write_csv(out, output_file)
+        print("📭 目前尚無訊號樣本（V46 紀元重新累積中），已寫出空回測報表。")
+        return
 
     # 分析範圍過濾（只影響報表，不刪原始檔任何一列）
     epoch_dt = pd.to_datetime(STABLE_EPOCH_DATE).date()

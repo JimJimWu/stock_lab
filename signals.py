@@ -249,3 +249,56 @@ def check_bull_resonance_signal(df_scan):
     ):
         return True, "⭐【多指標共振】昨日金星確認＋今日守穩續攻！"
     return False, ""
+
+
+# ==============================================================================
+# 量能流向（修 P1-2：原「三大法人籌碼」代理值正規化並改名）
+# 近 N 日「漲日量 - 跌日量」除以同期總量，得到 -1~1 的流向比，
+# 大小股同型態同分，不再用絕對張數門檻。這不是法人買賣超，
+# 顯示名稱一律用「量能流向」，不得宣稱三大法人/主力進出。
+# ==============================================================================
+FLOW_STRONG_RATIO = 0.3    # |流向比| >= 0.3 視為強流入/強流出（倒貨）
+FLOW_SCORE_FULL_RATIO = 0.6  # 流向比達 0.6 時量能流向分滿分 100
+
+
+def volume_flow(df, days=5):
+    """回傳 dict：ratio（-1~1）、net（淨量能差，張）、
+    is_outflow / is_inflow、status（顯示文字）。資料不足 ratio=0。"""
+    result = {"ratio": 0.0, "net": 0.0, "is_outflow": False,
+              "is_inflow": False, "status": "⚖️ 量能流向溫和"}
+    if df is None or len(df) < days + 1:
+        return result
+    try:
+        closes = [float(c) for c in df["Close"].tail(days + 1)]
+        vols = [float(v) for v in df["Volume"].tail(days)]
+    except Exception:
+        return result
+    net = 0.0
+    total = 0.0
+    for i, vol in enumerate(vols):
+        diff = closes[i + 1] - closes[i]
+        if diff > 0:
+            net += vol
+        elif diff < 0:
+            net -= vol
+        total += abs(vol)
+    ratio = net / total if total > 0 else 0.0
+    result["ratio"] = round(ratio, 4)
+    result["net"] = round(net, 1)
+    result["is_outflow"] = ratio <= -FLOW_STRONG_RATIO
+    result["is_inflow"] = ratio >= FLOW_STRONG_RATIO
+    pct = f"{ratio * 100:+.0f}%"
+    if result["is_inflow"]:
+        result["status"] = f"🚀 **量能強流入（流向比 {pct}）**"
+    elif result["is_outflow"]:
+        result["status"] = f"⚠️ __**量能強流出・倒貨型態（流向比 {pct}）**__"
+    else:
+        result["status"] = f"⚖️ 量能流向溫和（流向比 {pct}）"
+    return result
+
+
+def flow_score(ratio):
+    """流向比 -> 0~100 分（權重由呼叫端維持 50% 不變）。"""
+    if ratio is None:
+        ratio = 0.0
+    return min(max((float(ratio) / FLOW_SCORE_FULL_RATIO) * 100, 0), 100)
