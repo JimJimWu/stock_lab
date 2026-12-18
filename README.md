@@ -7,24 +7,54 @@
 
 ---
 
-## 📌 系統架構全景
+## 🗂️ 檔案地圖
 
-前端為 Streamlit 戰情操控中心，後端以 GitHub Actions 無人值守定時掃描，串接 Discord Webhook 推播與 Google Gemini 決策引擎；自選股與 AI 產業百科同步至 Google Sheets。
+前端為 Streamlit 戰情操控中心，後端以 GitHub Actions 無人值守定時掃描，串接 Discord Webhook 推播與 Google Gemini 決策引擎；自選股與 AI 產業百科同步至 Google Sheets。程式與資料檔維持在根目錄（Streamlit 入口、import 與排程路徑不搬家），文件、測試與封存各自成資料夾。
 
-* **`app.py`**: Streamlit 網頁戰情儀表板主程式
-* **`auto_scan.py`**: 背景無人值守自動掃描推播引擎
-* **`backtest_processor.py`**: 多週期回測引擎（原始訊號紀錄唯讀，結果寫入 `signal_history_backtest.csv`）
-* **共用模組**（app / auto_scan / 回測共用同一份判定，避免邏輯漂移）：
-* `data_layer.py`：綜合評分、結構支撐位計算
-* `signals.py`：五大訊號＋金星共振判定、優先序、Top5 挑選
-* `cloud_sync.py`：雲端合併、刪除紀錄（tombstone）、安全寫入
-* `tw_time.py`：台灣時間、交易時段、今日 K 補齊判定
-* `backtest_core.py`：回測報酬計算、成本、樣本來源分類
-* `signal_log.py`：訊號 CSV 去重、tracker、精英名單、Discord 推播重試
-* `perf_cache.py`：手動 TTL 快取（成功長快取、失敗短快取）
-* **`signal_history.csv`**: 歷史觸發訊號原始紀錄（唯讀，不覆寫、不刪歷史）
-* **`watchlist.json` / `industry_db.json`**: 自選股與 AI 產業百科（與雲端同步）
-* **`.github/workflows/`**: 排程（台灣時間）— 掃描推播週一至五 14:30、回測週六 10:00、更新全市場名單週六 00:00；`ci.yml` 於 push / PR 自動跑單元測試
+### 入口程式
+
+| 檔案 | 用途 |
+|:--- |:--- |
+| `app.py` | Streamlit 網頁戰情儀表板主程式 |
+| `auto_scan.py` | 背景無人值守自動掃描推播引擎 |
+| `backtest_processor.py` | 多週期回測引擎（原始訊號紀錄唯讀，結果寫入 `signal_history_backtest.csv`） |
+| `update_tickers.py` | 更新全市場上市／上櫃名單（產出 `full_market_dict.json`） |
+
+### 共用模組（app / auto_scan / 回測共用同一份判定，避免邏輯漂移）
+
+| 檔案 | 用途 |
+|:--- |:--- |
+| `signals.py` | 五大訊號＋金星共振＋葛蘭碧八條判定、優先序、Top5 挑選、量能流向 |
+| `data_layer.py` | 綜合評分、結構支撐位計算 |
+| `cloud_sync.py` | Google Sheets 雲端合併、刪除紀錄（tombstone）、安全寫入 |
+| `tw_time.py` | 台灣時間、交易時段、今日 K 補齊判定 |
+| `backtest_core.py` | 回測報酬計算、交易成本、樣本來源分類 |
+| `signal_log.py` | 訊號 CSV 去重、tracker、精英名單、Discord 推播重試 |
+| `perf_cache.py` | 手動 TTL 快取（成功長快取、失敗短快取） |
+| `ticker_map.py` | 上市 `.TW`／上櫃 `.TWO` 後綴依官方名單對照 |
+| `version.py` | 版本號單一來源（`APP_VERSION`，目前 V46） |
+
+### 資料檔
+
+| 檔案 | 用途 |
+|:--- |:--- |
+| `watchlist.json` | 自選股名單（與 Google Sheets 同步） |
+| `industry_db.json` | AI 產業百科（與 Google Sheets 同步） |
+| `full_market_dict.json` | 全市場上市／上櫃名單（`update_tickers.py` 產出） |
+| `signal_history.csv` | 歷史觸發訊號原始紀錄（唯讀，不覆寫、不刪歷史） |
+| `signal_history_backtest.csv` | 回測報表（回測引擎產出） |
+| `tracker_state.json` | 推播去重狀態（只記真的推播成功的項目） |
+| `radar_elite.json` | 全市場掃描精英名單（過期不載入） |
+
+### 資料夾與其他
+
+| 路徑 | 用途 |
+|:--- |:--- |
+| `docs/` | 說明文件（`SYSTEM_GUIDE.md` 系統說明、`workflow-manual-edits.md` workflow 手改包） |
+| `tests/` | 單元測試（CI 於 push / PR 自動執行） |
+| `archive/` | 封存資料（`pre-v46-2026-12-18/` 為紀元重置前的舊訊號與回測報表） |
+| `.github/workflows/` | 排程（台灣時間）：掃描推播週一至五 14:30、回測週六 10:00、更新全市場名單週六 00:00；`ci.yml` 跑單元測試 |
+| `requirements.txt` | 相依套件與版本範圍 |
 
 ---
 
