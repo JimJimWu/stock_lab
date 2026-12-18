@@ -18,6 +18,17 @@ from signals import (
     select_top_buy_candidates,
     split_candidates,
 )
+from signal_log import (
+    load_tracker,
+    log_signal_to_csv,
+    merge_tracker,
+    normalize_sid,
+    save_tracker,
+    send_discord,
+    tracker_previous_signals,
+    tracker_pushed_today,
+    write_elite,
+)
 
 # 取得當前腳本所在的目錄
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -30,31 +41,6 @@ DEFAULT_DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK") or ""
 
 # 記憶體快取：避免同一輪掃描重複抓取相同股票的財報
 _FIN_TREND_CACHE = {}
-
-def log_signal_to_csv(sid, sname, price, embed):
-    log_file = "signal_history.csv"
-    now_time = now_tw().strftime('%Y-%m-%d %H:%M:%S')
-    file_exists = os.path.isfile(log_file)
-    
-    try:
-        pure_sname = sname
-        if "(" in sname and ")" in sname:
-            pure_sname = sname.split("(")[1].split(")")[0]
-        
-        desc = embed.get("description", "").replace("*", "").replace("`", "").replace("\n", " | ")
-        tech_vol = ""
-        for field in embed.get("fields", []):
-            if "技術" in field.get("name", ""):
-                tech_vol = field.get("value", "").replace("\n", " | ").replace("`", "")
-        
-        with open(log_file, mode='a', encoding='utf-8-sig', newline='') as f:
-            if not file_exists:
-                f.write("日期時間,股票代號,股票名稱,觸發價格,核心訊號,技術與量能\n")
-            clean_desc = desc.replace(',', '，')
-            clean_tech = tech_vol.replace(',', '，')
-            f.write(f"{now_time},{sid},{pure_sname},{price},{clean_desc},{clean_tech}\n")
-    except Exception as e:
-        print(f"寫入 CSV 失敗: {e}")
 
 def load_stock_dict():
   for fname in ["full_market_dict.json", "stock_dict.json", "watchlist.json"]:
@@ -396,18 +382,11 @@ def get_institutional_chips(df):
     return status
 
 def send_discord_webhook(webhook_url, embed_data):
-    if not webhook_url:
-        return False
-    try:
-        if isinstance(embed_data, str):
-            payload = {"content": embed_data}
-        else:
-            payload = {"embeds": [embed_data]}
-        response = requests.post(webhook_url, json=payload, timeout=5)
-        return response.status_code in [200, 204]
-    except Exception as e:
-        print(f"發送 Discord 失敗: {e}")
-        return False
+    """回傳是否成功；失敗/429 由 signal_log 有限重試（修 P1-15）。"""
+    ok, msg = send_discord(webhook_url, embed_data)
+    if not ok:
+        print(f"Discord 推播失敗（不更新 tracker，下輪重試）: {msg}")
+    return ok
 
 def calculate_composite_score(
     net_5d,
@@ -749,7 +728,6 @@ def run_all_scan():
   print(f"🧭 [大盤自適應導航] 目前判定狀態：{market_regime['label']}")
 
   daily_candidates = []
-  elite_dict = {}
 
   for sid, sname in stock_dict.items():
     try:
@@ -765,99 +743,81 @@ def run_all_scan():
       )
       if isinstance(result, dict):
         daily_candidates.append(result)
-        elite_dict[sid] = sname
         print(f"✅ {sname} 過關！分數：{result['score']} | 訊號：{result['status_msg']}")
       time.sleep(0.2)
     except Exception as e:
       print(f"掃描 {sid} 發生錯誤: {e}")
 
-  if is_full_market and elite_dict:
+  today_date_str = now_tw().strftime("%Y-%m-%d")
+
+  # radar_elite：全市場掃描時一律覆寫（含空結果），含日期/分數、不含陷阱（P1-14）
+  if is_full_market:
     try:
-      with open("radar_elite.json", "w", encoding="utf-8") as f:
-        json.dump(elite_dict, f, ensure_ascii=False, indent=4)
+      write_elite(daily_candidates, today_date_str)
     except Exception as e:
-      print(f"寫入 radar_elite.json 失敗: {e}")
+      print(f"寫入 radar_elite.json 失敗: {type(e).__name__}")
 
-  if daily_candidates:
-    # P1-6：陷阱不參與 Top5 買訊競爭，另走警示推播
-    buy_candidates, trap_candidates = split_candidates(daily_candidates)
-    top_buy_sids = {
-        id(c) for c in select_top_buy_candidates(daily_candidates)
-    }
-    daily_candidates = buy_candidates + trap_candidates
+  # P1-6：陷阱不參與 Top5 買訊競爭，另走警示推播
+  buy_candidates, trap_candidates = split_candidates(daily_candidates)
+  top_buy_sids = {id(c) for c in select_top_buy_candidates(daily_candidates)}
+  ordered_candidates = buy_candidates + trap_candidates
 
-    last_day_path = "tracker_state.json"
-    tracker_data = {}
-    if os.path.exists(last_day_path):
-      try:
-        with open(last_day_path, "r", encoding="utf-8") as f:
-          tracker_data = json.load(f)
-      except Exception:
-        pass
+  tracker = load_tracker()
+  pushed_today = tracker_pushed_today(tracker, today_date_str)
+  prev_signals = tracker_previous_signals(tracker, today_date_str)
+  pushed_this_run = {}
 
-    last_scan_date = tracker_data.get("date", "")
-    last_day_signals = tracker_data.get("signals", {})
+  for stock in ordered_candidates:
+    ticker = normalize_sid(stock["sid"])
+    signal_type = stock["status_msg"]
 
-    today_date_str = now_tw().strftime("%Y-%m-%d")
-    new_signals = {}
+    # 1. 完整記錄歷史 CSV（同日同股同訊號去重、純代號，修 P1-11）
+    log_signal_to_csv(
+        stock["sid"], stock["sname"], stock["current_price"], stock["embed"]
+    )
 
-    for stock in daily_candidates:
-      ticker = stock["sid"]
-      signal_type = stock["status_msg"]
-
-      # 1. 完整記錄歷史 CSV
-      log_signal_to_csv(
-          stock["sid"], stock["sname"], stock["current_price"], stock["embed"]
-      )
-
-      # 2. 跨日連續通報
-      if last_scan_date != today_date_str:
-        if ticker in last_day_signals and last_day_signals[ticker] == signal_type:
-          if stock.get("is_trap"):
-            send_discord_webhook(
-                DEFAULT_DISCORD_WEBHOOK,
-                f"💀 **【連續出貨警示】** {stock['sname']} 連續多日維持 {signal_type}，請留意風險！",
-            )
-          else:
-            send_discord_webhook(
-                DEFAULT_DISCORD_WEBHOOK,
-                f"🔥 **【連續鎖碼通知】** {stock['sname']} 連續多日維持 {signal_type}！",
-            )
-
-      new_signals[ticker] = signal_type
-
-      # 3. 推播條件：買訊 (Top 5 且 >= 25分，陷阱不佔名額)
-      #    OR (🌟 VIP 自選股 ⭐金星 / 🐉潛龍 / 🔥底背離 保送)
-      #    OR (💀 出貨陷阱獨立警示推播，不看分數、不佔 Top5)
-      is_top5_qualified = id(stock) in top_buy_sids
-      is_trap_alert = stock.get("is_trap", False)
-      is_vip_star_or_bottom = (
-          not is_trap_alert
-          and stock.get("is_vip", False)
-          and (
-              stock.get("has_star", False)
-              or "潛龍" in signal_type
-              or "底背離" in signal_type
-          )
-      )
-
-      if is_top5_qualified or is_vip_star_or_bottom or is_trap_alert:
-        is_duplicate_today = (last_scan_date == today_date_str) and (
-            last_day_signals.get(ticker) == signal_type
+    # 2. 推播資格：買訊 Top5 / VIP 保送 / 陷阱獨立警示
+    is_top5_qualified = id(stock) in top_buy_sids
+    is_trap_alert = stock.get("is_trap", False)
+    is_vip_star_or_bottom = (
+        not is_trap_alert
+        and stock.get("is_vip", False)
+        and (
+            stock.get("has_star", False)
+            or "潛龍" in signal_type
+            or "底背離" in signal_type
         )
-        if not is_duplicate_today:
-          send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock["embed"])
-        else:
-          print(f"🛑 攔截重複推播：{stock['sname']} 今日已發送過相同狀態。")
-        time.sleep(1)
+    )
+    qualifies = is_top5_qualified or is_vip_star_or_bottom or is_trap_alert
 
-    with open(last_day_path, "w", encoding="utf-8") as f:
-      json.dump(
-          {"date": today_date_str, "signals": new_signals},
-          f,
-          ensure_ascii=False,
-      )
-    print("✅ 今日全體記錄與精華推播完成！")
+    already_pushed = (
+        pushed_today.get(ticker) == signal_type
+        or pushed_this_run.get(ticker) == signal_type
+    )
+
+    if qualifies:
+      if already_pushed:
+        print(f"🛑 攔截重複推播：{stock['sname']} 今日已成功推播過相同狀態。")
+      elif send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock["embed"]):
+        pushed_this_run[ticker] = signal_type
+      # 失敗不記 tracker，下輪掃描會重試（修 P1-14/P1-15）
+      time.sleep(1)
+    elif prev_signals.get(ticker) == signal_type and not already_pushed:
+      # 3. 跨日連續通報：只給未達主推播資格者，避免同股同日兩則（P1-14）
+      if is_trap_alert:
+        notice = f"💀 **【連續出貨警示】** {stock['sname']} 連續多日維持 {signal_type}，請留意風險！"
+      else:
+        notice = f"🔥 **【連續鎖碼通知】** {stock['sname']} 連續多日維持 {signal_type}！"
+      if send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, notice):
+        pushed_this_run[ticker] = signal_type
+      time.sleep(1)
+
+  # tracker 合併寫入：只記成功推播、保留今日先前紀錄；無候選也更新日期（P1-14）
+  try:
+    save_tracker(merge_tracker(tracker, today_date_str, pushed_this_run))
+  except Exception as e:
+    print(f"寫入 tracker_state.json 失敗: {type(e).__name__}")
+  print("✅ 今日全體記錄與精華推播完成！")
 
 if __name__ == "__main__":
     print("DEBUG: 程式已啟動，準備進入 run_all_scan...")
