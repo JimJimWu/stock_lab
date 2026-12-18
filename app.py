@@ -95,6 +95,7 @@ from signals import (
     check_bull_resonance_signal,
     decide_signal,
     detect_divergence,
+    detect_double_patterns,
     detect_granville_signals,
     granville_annotation,
     flow_score,
@@ -2223,6 +2224,7 @@ if df is not None and not df.empty:
     # ==============================================================================
     # 🌟 【第 2 層：核心交易雙屏對齊】
     # ==============================================================================
+    double_patterns = []  # 型態偵測（純顯示輔助），先初始化避免無資料分支 NameError
     col_chart, col_telemetry = st.columns([2.6, 1.4])
     
     with col_chart:
@@ -2311,6 +2313,30 @@ if df is not None and not df.empty:
             annotation_borderwidth=1,
             row=1, col=1
         )
+
+        # 型態反轉偵測（W底/M頂，純顯示輔助、非買賣訊號）：畫頸線與等距目標價
+        double_patterns = detect_double_patterns(df)
+        for dp in double_patterns:
+            dp_is_w = dp["type"] == "W_BOTTOM"
+            dp_color = "#00E676" if dp_is_w else "#EF4444"
+            fig.add_hline(
+                y=dp["neckline"], line_dash="dash", line_color="#06B6D4", line_width=1.6,
+                annotation_text=f" 📐 {'W底' if dp_is_w else 'M頂'}頸線 {dp['neckline']} ",
+                annotation_position="top right",
+                annotation_font=dict(color="#CFFAFE", size=11),
+                annotation_bgcolor="rgba(8, 51, 68, 0.88)",
+                annotation_bordercolor="#06B6D4", annotation_borderwidth=1,
+                row=1, col=1,
+            )
+            fig.add_hline(
+                y=dp["target"], line_dash="dot", line_color=dp_color, line_width=1.6,
+                annotation_text=f" {'🎯 W底目標' if dp_is_w else '⚠️ M頂測幅'} {dp['target']} ",
+                annotation_position="top right" if dp_is_w else "bottom right",
+                annotation_font=dict(color="#FFFFFF", size=11),
+                annotation_bgcolor="rgba(15, 23, 42, 0.88)",
+                annotation_bordercolor=dp_color, annotation_borderwidth=1,
+                row=1, col=1,
+            )
 
         # 第 2 層：三色成交量 + 5日均量
         vol_colors = []
@@ -2542,6 +2568,27 @@ if df is not None and not df.empty:
                 unsafe_allow_html=True
             )
     # ==============================================================================
+    # 型態反轉偵測卡片（葛蘭碧卡片下方，純顯示輔助、非買賣訊號）
+    st.markdown("#### 📐 型態反轉偵測（雙重頂 M頂 ／ 雙重底 W底，僅供參考）")
+    if not double_patterns:
+        st.caption("目前近 60 日 K 線未偵測到成形中之 M 頂或 W 底反轉型態。")
+    for dp in double_patterns:
+        dp_label = "底① / 底②" if dp["type"] == "W_BOTTOM" else "頂① / 頂②"
+        st.markdown(
+            f"""
+            <div style="background-color: #1e293b; border-left: 5px solid {dp['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                <span style="color: {dp['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{dp['badge']}</span>
+                <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                    • <b>{dp_label}</b>：{dp['p1']} 元 ／ {dp['p2']} 元<br>
+                    • <b>頸線位置</b>：{dp['neckline']} 元 ｜ <b>等距目標價</b>：{dp['target']} 元<br>
+                    • <b>量能確認</b>：{dp['vol_note']}<br>
+                    • <b>型態解讀</b>：{dp['detail']}<br>
+                    • <i>型態偵測為顯示輔助，未經回測驗證，非買賣訊號。</i>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
     # 🌟 【第 3 層：全寬深度決策戰情室】
     # ==============================================================================
     st.divider()

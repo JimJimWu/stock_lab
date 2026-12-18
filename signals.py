@@ -398,3 +398,174 @@ def granville_annotation(df_kline):
     if not hits:
         return ""
     return "同時符合葛蘭碧" + "".join(s["num"] for s in hits)
+
+
+# ==============================================================================
+# 📐 型態反轉偵測：雙重頂 (M頂) / 雙重底 (W底)（純顯示輔助，非買賣訊號）
+# ==============================================================================
+def _dp_pivots(values, kind):
+    """局部轉折點（前後各 2 根）；平台相鄰轉折合併，只留最極端一個。"""
+    raw = []
+    for i in range(2, len(values) - 2):
+        window = values[i - 2:i + 3]
+        if kind == "peak" and values[i] >= max(window):
+            raw.append((i, float(values[i])))
+        if kind == "trough" and values[i] <= min(window):
+            raw.append((i, float(values[i])))
+    merged = []
+    for idx, val in raw:
+        if merged and idx - merged[-1][0] <= 3:
+            prev_idx, prev_val = merged[-1]
+            better = val > prev_val if kind == "peak" else val < prev_val
+            if better:
+                merged[-1] = (idx, val)
+        else:
+            merged.append((idx, val))
+    return merged
+
+
+def detect_double_patterns(df_kline, lookback=60, tolerance=0.035):
+    """偵測 W底 / M頂，回傳 list[dict]（可能同時有兩種型態）。
+
+    純顯示輔助：不參與主訊號、評分、Top5、推播或回測。
+    修正 Gemini 原案：平台轉折去重、掃描候選配對（非只取最後兩個）、
+    W底驗前段跌勢、M頂驗前段漲勢、第二底/頂量縮註記、
+    頸線突破/跌破量能分級、W 與 M 同時成立都回傳不互相蓋掉。
+    本模組維持零 import，純 python 實作。
+    """
+    if df_kline is None or len(df_kline) < 30:
+        return []
+    try:
+        sub = df_kline.tail(lookback)
+        highs = [float(x) for x in sub["High"].tolist()]
+        lows = [float(x) for x in sub["Low"].tolist()]
+        closes = [float(x) for x in sub["Close"].tolist()]
+        vols = [float(x) for x in sub["Volume"].tolist()]
+    except Exception:
+        return []
+    n = len(closes)
+    if n < 30 or closes[-1] <= 0:
+        return []
+    curr_close = closes[-1]
+    prev5 = vols[-6:-1]
+    vol_base = sum(prev5) / len(prev5) if prev5 else 0
+    vol_ratio = round(vols[-1] / vol_base, 2) if vol_base > 0 else 1.0
+    is_vol_burst = vol_ratio >= 1.15
+
+    def vol_around(idx):
+        seg = vols[max(0, idx - 1):idx + 2]
+        return sum(seg) / len(seg) if seg else 0
+
+    results = []
+
+    # ---- W底 ----
+    troughs = _dp_pivots(lows, "trough")
+    best_w = None
+    for a in range(len(troughs)):
+        for b in range(a + 1, len(troughs)):
+            (i1, v1), (i2, v2) = troughs[a], troughs[b]
+            if i2 - i1 < 5 or n - 1 - i2 > 25:
+                continue
+            if abs(v1 - v2) / max(v1, 1e-6) > tolerance:
+                continue
+            neckline = max(highs[i1:i2 + 1])
+            base_low = min(v1, v2)
+            height = neckline - base_low
+            if height / max(base_low, 1e-6) < 0.03:
+                continue
+            # 前段跌勢：第一底前 20 根內高點到第一底跌幅 >= 5%
+            prior_high = max(highs[max(0, i1 - 20):i1 + 1])
+            if (prior_high - v1) / max(prior_high, 1e-6) < 0.05:
+                continue
+            if not (neckline * 0.97 <= curr_close <= neckline * 1.08):
+                continue
+            score = i2 + height / max(base_low, 1e-6) * 100
+            if best_w is None or score > best_w[0]:
+                best_w = (score, i1, v1, i2, v2, neckline, height)
+    if best_w:
+        _, i1, v1, i2, v2, neckline, height = best_w
+        target = round(neckline + height, 2)
+        neck_r = round(neckline, 2)
+        confirmed = curr_close > neckline
+        shrink = vol_around(i2) < vol_around(i1) * 0.9
+        shrink_note = "第二底量縮，賣壓衰竭" if shrink else "第二底未明顯量縮"
+        if confirmed:
+            badge, color, status = "🔥 雙重底 (W底) 突破確立", "#00E676", "CONFIRMED"
+            vol_note = (f"突破放量（量比 {vol_ratio}x），確認度較高" if is_vol_burst
+                        else f"量能溫和（量比 {vol_ratio}x，留意假突破）")
+        else:
+            badge, color, status = "👀 雙重底 (W底) 蓄勢挑戰頸線", "#38BDF8", "FORMING"
+            vol_note = f"目前量比 {vol_ratio}x（待帶量突破 {neck_r} 元確認）"
+        results.append({
+            "type": "W_BOTTOM", "status": status, "badge": badge, "color": color,
+            "neckline": neck_r, "target": target,
+            "p1": round(v1, 2), "p2": round(v2, 2), "vol_ratio": vol_ratio,
+            "vol_note": f"{vol_note}；{shrink_note}",
+            "detail": (f"底① {round(v1, 2)} 元 / 底② {round(v2, 2)} 元，前段跌勢成立，"
+                       + (f"已站上頸線 {neck_r} 元，等距目標價上看 {target} 元。"
+                          if confirmed else
+                          f"逼近頸線壓力 {neck_r} 元，有效突破後等距目標 {target} 元。")),
+            "_dist": abs(curr_close - neckline) / neckline,
+        })
+
+    # ---- M頂 ----
+    peaks = _dp_pivots(highs, "peak")
+    best_m = None
+    for a in range(len(peaks)):
+        for b in range(a + 1, len(peaks)):
+            (i1, v1), (i2, v2) = peaks[a], peaks[b]
+            if i2 - i1 < 5 or n - 1 - i2 > 25:
+                continue
+            if abs(v1 - v2) / max(v1, 1e-6) > tolerance:
+                continue
+            neckline = min(lows[i1:i2 + 1])
+            top_high = max(v1, v2)
+            height = top_high - neckline
+            if height / max(neckline, 1e-6) < 0.03:
+                continue
+            # 前段漲勢：第一頂前 20 根內低點到第一頂漲幅 >= 5%
+            prior_low = min(lows[max(0, i1 - 20):i1 + 1])
+            if (v1 - prior_low) / max(prior_low, 1e-6) < 0.05:
+                continue
+            if not (neckline * 0.92 <= curr_close <= neckline * 1.03):
+                continue
+            score = i2 + height / max(neckline, 1e-6) * 100
+            if best_m is None or score > best_m[0]:
+                best_m = (score, i1, v1, i2, v2, neckline, height)
+    if best_m:
+        _, i1, v1, i2, v2, neckline, height = best_m
+        target = round(max(neckline - height, 0.01), 2)
+        neck_r = round(neckline, 2)
+        confirmed = curr_close < neckline
+        shrink = vol_around(i2) < vol_around(i1) * 0.9
+        shrink_note = "第二頂量縮，追價力道衰竭" if shrink else "第二頂未明顯量縮"
+        if confirmed:
+            badge, color, status = "⚠️ 雙重頂 (M頂) 跌破頸線警示", "#EF4444", "CONFIRMED"
+            vol_note = (f"跌破放量（量比 {vol_ratio}x，賣壓沉重）" if is_vol_burst
+                        else f"目前量比 {vol_ratio}x（觀察是否迅速站回）")
+        else:
+            badge, color, status = "🟠 雙重頂 (M頂) 回測頸線警戒", "#F59E0B", "FORMING"
+            vol_note = f"目前量比 {vol_ratio}x（緊盯 {neck_r} 元支撐防守）"
+        results.append({
+            "type": "M_TOP", "status": status, "badge": badge, "color": color,
+            "neckline": neck_r, "target": target,
+            "p1": round(v1, 2), "p2": round(v2, 2), "vol_ratio": vol_ratio,
+            "vol_note": f"{vol_note}；{shrink_note}",
+            "detail": (f"頂① {round(v1, 2)} 元 / 頂② {round(v2, 2)} 元，前段漲勢成立，"
+                       + (f"已跌破頸線 {neck_r} 元，等距下跌測幅約 {target} 元。"
+                          if confirmed else
+                          f"回測頸線支撐 {neck_r} 元，若有效跌破測幅下看 {target} 元。")),
+            "_dist": abs(curr_close - neckline) / neckline,
+        })
+
+    # 已確認優先，其次距頸線較近者；兩種型態都保留不互相蓋掉
+    results.sort(key=lambda r: (0 if r["status"] == "CONFIRMED" else 1, r["_dist"]))
+    for r in results:
+        r.pop("_dist", None)
+    return results
+
+
+def detect_double_pattern(df_kline, lookback=60, tolerance=0.035):
+    """相容單一回傳：取最優先型態，無型態回 None。"""
+    hits = detect_double_patterns(df_kline, lookback=lookback, tolerance=tolerance)
+    return hits[0] if hits else None
