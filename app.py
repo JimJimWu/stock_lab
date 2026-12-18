@@ -42,6 +42,43 @@ WATCHLIST_CLOUD_KEY = "__WATCHLIST_DATA__"
 DICT_FILE = "watchlist.json"
 INDUSTRY_DB_FILE = "industry_db.json"
 # 雲端同步核心（合併 / tombstone 刪除紀錄 / 安全寫入）抽到 cloud_sync.py，可獨立測試
+# --- 本機模組熱重載防護（2026-12-18 hotfix）---
+# Streamlit Cloud 部署新版時 app.py 會先更新重跑，但 sys.modules 裡的
+# tw_time/signals/backtest_core/cloud_sync 可能還是舊版快取，新 app.py
+# 匯入舊模組沒有的函式就會跳 ImportError 紅字（PR #5 合併後實際發生）。
+# 這裡在 from-import 前比對來源檔戳記（mtime+size）：模組已載入但戳記
+# 對不上（舊快取無戳記也算）就強制 reload；戳記相同不重跑，避免每次
+# rerun 都重新執行模組。四個模組皆無 Streamlit 依賴、頂層只有常數，
+# reload 無副作用。
+import importlib as _importlib
+import sys as _sys
+
+
+def _ensure_fresh_local_module(_name):
+    _base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+    try:
+        _st = os.stat(os.path.join(_base, _name + ".py"))
+        _stamp = (_st.st_mtime_ns, _st.st_size)
+    except OSError:
+        _stamp = None
+    _module = _sys.modules.get(_name)
+    if _module is None:
+        _importlib.invalidate_caches()
+        _module = _importlib.import_module(_name)
+    elif getattr(_module, "_stock_lab_source_stamp", None) != _stamp:
+        _importlib.invalidate_caches()
+        _module = _importlib.reload(_module)
+    try:
+        _module._stock_lab_source_stamp = _stamp
+    except Exception:
+        pass
+    return _module
+
+
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync"):
+    _ensure_fresh_local_module(_local_module)
+del _local_module
+
 from tw_time import (
     apply_ohlcv_row,
     cache_ttl_seconds,
