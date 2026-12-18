@@ -1,0 +1,216 @@
+# -*- coding: utf-8 -*-
+"""五大訊號 + 金星共振的共用判定邏輯（修 P0-6、P1-3、P1-4）。
+
+app.py（網頁掃描）與 auto_scan.py（背景掃描）共用同一份判定，
+避免兩邊邏輯漂移。本模組不依賴 Streamlit，可獨立單元測試。
+
+訊號優先序（主訊號由高到低，P1-4 文件化）：
+  1. 出貨陷阱（警示）— 最高優先，任何買訊都不能覆寫它（P0-6）
+  2. 多指標共振金星
+  3. 深水區潛龍
+  4. 強勢突破
+  5. 大戶惜售
+  6. 低檔底背離
+
+判定方式：先收集「所有」符合的訊號，再依上表選主訊號；
+次要訊號會列在 status_msg 後段（顯示/推播可見）。
+CSV 仍只記主訊號所在的整段 status_msg（格式本批不改，
+回測多標籤分組留待回測批次處理）。
+
+語意修正：
+- P0-6：陷阱條件（量比 >= 1.15 且倒貨）成立即判出貨陷阱警示，
+  不再要求「無金星」；同時有金星只作附加註記，
+  絕不改判強勢突破/金星買訊。
+- P1-3：強勢突破除量比 >= 1.15、未倒貨、大盤 allow_breakout 外，
+  另加價格條件：收盤 > 20MA 且收盤 > 昨收，爆量下跌不算突破。
+"""
+
+SIGNAL_PRIORITY = {
+    "trap": 1,
+    "star": 2,
+    "dragon": 3,
+    "breakout": 4,
+    "hoard": 5,
+    "divergence": 6,
+}
+
+TRAP_MSG = "💀【出貨陷阱】爆量但主力高檔倒貨！"
+BREAKOUT_MSG = "🚨【強勢突破】量能爆發且籌碼健康！"
+HOARD_MSG = "💎【大戶惜售】量縮鎖碼，籌碼穩定"
+DIVERGENCE_MSG = "🔥【低檔底背離】下跌力道竭盡，醞釀強彈！"
+NEUTRAL_MSG = "⚖️ 區間溫和"
+
+COLORS = {
+    "trap": 7368816,
+    "star": 16766720,
+    "dragon": 16766720,
+    "breakout": 16711680,
+    "hoard": 3447003,
+    "divergence": 16744192,
+}
+
+
+def _is_number(x):
+    try:
+        return x is not None and float(x) == float(x)
+    except (TypeError, ValueError):
+        return False
+
+
+def detect_dragon_support(df, current_price, today_volume, rsi,
+                          chip_dumping, inst_val):
+    """深水區潛龍條件（沿用舊邏輯）：回傳支撐類型字串或 None。"""
+    try:
+        last = df.iloc[-1]
+        ma60, ma240 = last.get("MA60", 0), last.get("MA240", 0)
+        vol_ma20 = df["Volume"].rolling(20).mean().iloc[-1]
+        if not (_is_number(ma60) and _is_number(ma240)
+                and _is_number(vol_ma20)):
+            return None
+        if ma60 <= 0 or ma240 <= 0:
+            return None
+        is_near_ma60 = abs(current_price - ma60) / ma60 <= 0.06
+        is_near_ma240 = abs(current_price - ma240) / ma240 <= 0.06
+        if (
+            (is_near_ma60 or is_near_ma240)
+            and (today_volume < vol_ma20 * 0.5)
+            and (rsi <= 35)
+            and not chip_dumping
+            and vol_ma20 > 250
+            and inst_val > 1.0
+        ):
+            return "年線(240MA)" if is_near_ma240 else "季線(60MA)"
+    except Exception:
+        return None
+    return None
+
+
+def detect_divergence(df, current_price, rsi, chip_dumping):
+    """低檔底背離條件（沿用舊邏輯）：價格創 10 日新低但 RSI 未創新低。"""
+    try:
+        if len(df) < 10 or chip_dumping:
+            return False
+        past_min_close = df.iloc[-10:-1]["Close"].min()
+        past_min_rsi = df.iloc[-10:-1]["RSI"].min()
+        return bool(
+            (current_price <= past_min_close)
+            and (rsi > past_min_rsi)
+            and (rsi < 40)
+        )
+    except Exception:
+        return False
+
+
+def collect_signals(*, vol_ratio, chip_dumping, allow_breakout,
+                    current_price, prev_close, ma20, ma5, rsi, inst_val,
+                    has_star, star_msg, dragon_support=None,
+                    divergence=False):
+    """收集所有符合的訊號，回傳依優先序排序的清單。
+
+    每筆為 {"key", "msg", "color"}。陷阱與突破互斥（倒貨與否決定），
+    其餘訊號可同時成立，全部保留供主/次要標示。
+    """
+    found = []
+
+    # P0-6：陷阱不再要求無金星；金星不能取消陷阱
+    if vol_ratio >= 1.15 and chip_dumping:
+        found.append({"key": "trap", "msg": TRAP_MSG,
+                      "color": COLORS["trap"]})
+    # P1-3：突破加價格條件（收盤 > 20MA 且 > 昨收）
+    elif (
+        vol_ratio >= 1.15
+        and not chip_dumping
+        and allow_breakout
+        and _is_number(ma20) and ma20 > 0
+        and current_price > ma20
+        and _is_number(prev_close) and prev_close > 0
+        and current_price > prev_close
+    ):
+        found.append({"key": "breakout", "msg": BREAKOUT_MSG,
+                      "color": COLORS["breakout"]})
+
+    if vol_ratio < 0.7 and _is_number(ma5) \
+            and current_price >= ma5 and (rsi >= 50 or inst_val > 15):
+        found.append({"key": "hoard", "msg": HOARD_MSG,
+                      "color": COLORS["hoard"]})
+
+    if dragon_support:
+        found.append({
+            "key": "dragon",
+            "msg": f"🐉【深水區潛龍】測 {dragon_support} (籌碼安全)！",
+            "color": COLORS["dragon"],
+        })
+
+    if divergence:
+        found.append({"key": "divergence", "msg": DIVERGENCE_MSG,
+                      "color": COLORS["divergence"]})
+
+    if has_star:
+        found.append({"key": "star", "msg": star_msg,
+                      "color": COLORS["star"]})
+
+    found.sort(key=lambda s: SIGNAL_PRIORITY[s["key"]])
+    return found
+
+
+def decide_signal(**kwargs):
+    """依優先序選主訊號，組出 status_msg。
+
+    回傳 dict：triggered / primary / secondary / status_msg /
+    color_hex（無訊號時 None）/ is_trap / has_star。
+    """
+    found = collect_signals(**kwargs)
+    if not found:
+        return {
+            "triggered": False,
+            "primary": None,
+            "secondary": [],
+            "status_msg": NEUTRAL_MSG,
+            "color_hex": None,
+            "is_trap": False,
+            "has_star": bool(kwargs.get("has_star")),
+        }
+
+    primary, secondary = found[0], found[1:]
+    status_msg = primary["msg"]
+    if secondary:
+        status_msg += "（同時符合：" + "、".join(
+            s["msg"] for s in secondary) + "）"
+    if primary["key"] == "trap" and any(
+            s["key"] == "star" for s in secondary):
+        status_msg += " ⚠️ 另有金星共振，仍以出貨警示為準，切勿追價！"
+
+    return {
+        "triggered": True,
+        "primary": primary,
+        "secondary": secondary,
+        "status_msg": status_msg,
+        "color_hex": primary["color"],
+        "is_trap": primary["key"] == "trap",
+        "has_star": bool(kwargs.get("has_star")),
+    }
+
+
+def is_trap_candidate(candidate):
+    """候選 dict 是否為出貨陷阱警示（優先看 is_trap 欄位）。"""
+    if candidate.get("is_trap"):
+        return True
+    primary = candidate.get("primary_key")
+    if primary:
+        return primary == "trap"
+    return "出貨陷阱" in str(candidate.get("status_msg", ""))
+
+
+def split_candidates(candidates):
+    """把候選分成 (買訊候選, 陷阱警示候選)，各自依分數由高到低。"""
+    buys = [c for c in candidates if not is_trap_candidate(c)]
+    traps = [c for c in candidates if is_trap_candidate(c)]
+    buys.sort(key=lambda x: x.get("score", 0), reverse=True)
+    traps.sort(key=lambda x: x.get("score", 0), reverse=True)
+    return buys, traps
+
+
+def select_top_buy_candidates(candidates, limit=5, min_score=25.0):
+    """Top N 買訊推播名單：陷阱不參與競爭、不佔名額（P1-6）。"""
+    buys, _ = split_candidates(candidates)
+    return [c for c in buys if c.get("score", 0) >= min_score][:limit]
