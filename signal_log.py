@@ -59,7 +59,9 @@ def signal_key_from_desc(desc):
     text = str(desc)
     marker = "表面型態："
     if marker in text:
-        return text.split(marker, 1)[1].strip()
+        key = text.split(marker, 1)[1].strip()
+        # 葛蘭碧附加標註不影響去重鍵（同日同股同主訊號只記一次）
+        return key.split("｜同時符合葛蘭碧", 1)[0].strip()
     return text.strip()
 
 
