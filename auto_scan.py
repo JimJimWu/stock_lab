@@ -9,6 +9,8 @@ import requests
 import yfinance as yf
 import pandas as pd
 
+from tw_time import now_tw, overwrite_last_row_if_today
+
 # 取得當前腳本所在的目錄
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DICT_FILE = os.path.join(BASE_DIR, "full_market_dict.json")
@@ -23,8 +25,7 @@ _FIN_TREND_CACHE = {}
 
 def log_signal_to_csv(sid, sname, price, embed):
     log_file = "signal_history.csv"
-    tz_tw = datetime.timezone(datetime.timedelta(hours=8))
-    now_time = datetime.datetime.now(tz_tw).strftime('%Y-%m-%d %H:%M:%S')
+    now_time = now_tw().strftime('%Y-%m-%d %H:%M:%S')
     file_exists = os.path.isfile(log_file)
     
     try:
@@ -135,28 +136,27 @@ def get_stock_df(sid):
             df = df[(df['Volume'] > 0) & (df['Volume'].notna())]
             df['Volume'] = df['Volume'] / 1000.0
 
+            # 即時價覆寫（修 P0-4 / P1-10）：只有最後一列是今天（台灣）
+            # 且已開盤才覆寫；假日 / 盤前 / 日 K 未到時不動舊 K 棒。
             try:
                 f_info = ticker.fast_info
                 if f_info is not None:
-                    today_idx = df.index[-1]
-                    last_p = f_info.get('last_price')
-                    day_h = f_info.get('day_high')
-                    day_l = f_info.get('day_low')
-                    open_p = f_info.get('open')
-                    last_v = f_info.get('last_volume')
+                    def _fv(key):
+                        v = f_info.get(key)
+                        return float(v) if v is not None and float(v) > 0 else None
 
-                    if last_p is not None and float(last_p) > 0:
-                        df.loc[today_idx, 'Close'] = float(last_p)
-                    if day_h is not None and float(day_h) > 0:
-                        df.loc[today_idx, 'High'] = float(day_h)
-                    if day_l is not None and float(day_l) > 0:
-                        df.loc[today_idx, 'Low'] = float(day_l)
-                    if open_p is not None and float(open_p) > 0:
-                        df.loc[today_idx, 'Open'] = float(open_p)
-                    if last_v is not None and float(last_v) > 0:
-                        df.loc[today_idx, 'Volume'] = float(last_v) / 1000.0
-            except Exception:
-                pass
+                    last_v = _fv('last_volume')
+                    done, reason = overwrite_last_row_if_today(df, {
+                        'Close': _fv('last_price'),
+                        'High': _fv('day_high'),
+                        'Low': _fv('day_low'),
+                        'Open': _fv('open'),
+                        'Volume': last_v / 1000.0 if last_v else None,
+                    })
+                    if not done:
+                        print(f"{sid} 即時價未覆寫：{reason}")
+            except Exception as e:
+                print(f"{sid} 即時價覆寫失敗: {e}")
 
             if df.empty or len(df) < 20:
                 return pd.DataFrame()
@@ -703,8 +703,7 @@ def scan_and_notify(
     )
     alert_description += f"**表面型態**：**`{status_msg}`**"
 
-    tz_tw = datetime.timezone(datetime.timedelta(hours=8))
-    now_time = datetime.datetime.now(tz_tw).strftime("%m/%d %H:%M")
+    now_time = now_tw().strftime("%m/%d %H:%M")
 
     vip_prefix = "🌟【自選股金星共振】" if (is_vip_watchlist and has_star) else (
         "⭐【多指標金星共振】" if has_star else "🚨 黑馬雷達警戒"
@@ -774,7 +773,7 @@ def scan_and_notify(
 
 
 def run_all_scan():
-  print(f"[{datetime.datetime.now()}] 開始執行背景自動掃描...")
+  print(f"[{now_tw().strftime('%Y-%m-%d %H:%M:%S')}] 開始執行背景自動掃描...")
 
   TEST_MODE = False
   stock_dict = load_stock_dict()
@@ -850,8 +849,7 @@ def run_all_scan():
     last_scan_date = tracker_data.get("date", "")
     last_day_signals = tracker_data.get("signals", {})
 
-    tz_tw = datetime.timezone(datetime.timedelta(hours=8))
-    today_date_str = datetime.datetime.now(tz_tw).strftime("%Y-%m-%d")
+    today_date_str = now_tw().strftime("%Y-%m-%d")
     new_signals = {}
 
     for stock in daily_candidates:

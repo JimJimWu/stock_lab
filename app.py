@@ -42,6 +42,16 @@ WATCHLIST_CLOUD_KEY = "__WATCHLIST_DATA__"
 DICT_FILE = "watchlist.json"
 INDUSTRY_DB_FILE = "industry_db.json"
 # 雲端同步核心（合併 / tombstone 刪除紀錄 / 安全寫入）抽到 cloud_sync.py，可獨立測試
+from tw_time import (
+    apply_ohlcv_row,
+    cache_ttl_seconds,
+    decide_kline_action,
+    has_opened_today,
+    intraday_has_today,
+    is_trading_hours as _is_trading_hours_tw,
+    now_tw,
+    today_tw,
+)
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -52,10 +62,10 @@ from cloud_sync import (
 )
 DEFAULT_DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK") or ""
 
-# --- 2. 全域時間與看盤時段判定 ---
-now = datetime.datetime.now()
+# --- 2. 全域時間與看盤時段判定（台灣時間，修 P0-3） ---
+now = now_tw()
 is_weekday = now.weekday() < 5
-is_trading_hours = datetime.time(9, 0) <= now.time() <= datetime.time(13, 35)
+is_trading_hours = _is_trading_hours_tw(now)
 
 DEFAULT_STOCKS = {
     # === 半導體與先進封測 (核心戰略區) ===
@@ -652,9 +662,7 @@ def save_stock_dict(data, deleted_sids=(), added_sids=()):
 # 💥 【V34.2 升級：富文本量化回測記錄器】
 def log_signal_to_csv(sid, sname, price, embed):
     log_file = "signal_history.csv"
-    from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-    tz_tw = _tz(_td(hours=8))
-    now_time = _dt.now(tz_tw).strftime("%Y-%m-%d %H:%M:%S")
+    now_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
     file_exists = os.path.isfile(log_file)
     
     try:
@@ -720,7 +728,7 @@ def auto_update_industry_db(sid):
             "competitors": ai_data.get("competitors", []),
             "drivers": ai_data.get("drivers", ""),
             "source_url": ai_data.get("source_url", ""),
-            "last_updated": datetime.date.today().isoformat()
+            "last_updated": today_tw().isoformat()
         }
         
         # 雙向同步至 Google Sheets 與本地 JSON
@@ -733,10 +741,22 @@ def auto_update_industry_db(sid):
     return False, error_msg
 
 # --- K線獲取與修正清洗防線 ---
-cache_ttl = 300 if is_trading_hours else 3600
-
-@st.cache_data(ttl=cache_ttl)
+# st.cache_data 的 ttl 在裝飾時就定死，無法依當下時段變動（修 P0-3）。
+# 改用兩個不同 TTL 的快取函式包同一實作，呼叫時依台灣時間選一個。
 def get_stock_df(sid):
+    if cache_ttl_seconds() == 300:
+        return _get_stock_df_trading(sid)
+    return _get_stock_df_offhours(sid)
+
+@st.cache_data(ttl=300)
+def _get_stock_df_trading(sid):
+    return _fetch_stock_df(sid)
+
+@st.cache_data(ttl=3600)
+def _get_stock_df_offhours(sid):
+    return _fetch_stock_df(sid)
+
+def _fetch_stock_df(sid):
     # 🌟 加上 .split('.')[0]，確保傳入 3481.TW 或 6187.TWO 時自動還原為純數字 3481 與 6187
     sid = str(sid).split("(")[0].split(" ")[0].split(".")[0].strip()
     default_df = pd.DataFrame()
@@ -756,42 +776,54 @@ def get_stock_df(sid):
                 df = df[(df['Volume'] > 0) & (df['Volume'].notna())]
                 df['Volume'] = df['Volume'] / 1000.0
 
-                # 💥 【V41.0 核心黑科技：動態跨日日 K 補齊演算法】
+                # 今日 K 補齊（修 P0-4）：週末 / 盤前 / 假日 / 停牌不補假 K。
+                # 是否補由 tw_time.decide_kline_action 決定；今日有無交易
+                # 以當日 1 分 K 是否存在驗證，拿不到訊號就保守不補。
                 try:
                     f_info = ticker.fast_info
                     if f_info:
-                        today_idx = df.index[-1]
-                        
-                        latest_price = float(f_info['last_price']) if f_info['last_price'] else 0.0
-                        latest_open = float(f_info['open']) if (f_info['open'] and f_info['open'] > 0) else latest_price
-                        latest_high = float(f_info['day_high']) if (f_info['day_high'] and f_info['day_high'] > 0) else latest_price
-                        latest_low = float(f_info['day_low']) if (f_info['day_low'] and f_info['day_low'] > 0) else latest_price
-                        latest_vol = f_info['last_volume'] / 1000.0 if (f_info['last_volume'] and f_info['last_volume'] > 0) else 0.01
+                        def _fi(key):
+                            try:
+                                v = f_info[key]
+                            except Exception:
+                                v = None
+                            return float(v) if v else None
 
-                        today_date = datetime.date.today()
-                        if today_date.weekday() == 5:
-                            today_date = today_date - datetime.timedelta(days=1)
-                        elif today_date.weekday() == 6:
-                            today_date = today_date - datetime.timedelta(days=2)
-                        
+                        latest_price = _fi('last_price') or 0.0
+                        ohlcv = {
+                            'Open': _fi('open') or latest_price,
+                            'High': _fi('day_high') or latest_price,
+                            'Low': _fi('day_low') or latest_price,
+                            'Close': latest_price,
+                            'Volume': (_fi('last_volume') or 0.0) / 1000.0 or 0.01,
+                        }
                         last_k_date = df.index[-1].date()
-                        
-                        if last_k_date < today_date and latest_price > 0:
-                            new_timestamp = pd.Timestamp(today_date).tz_localize(df.index.tz)
-                            df.loc[new_timestamp] = [latest_open, latest_high, latest_low, latest_price, latest_vol]
-                        else:
-                            if latest_price > 0:
-                                df.loc[today_idx, 'Close'] = latest_price
-                            if f_info['open'] is not None and f_info['open'] > 0:
-                                df.loc[today_idx, 'Open'] = latest_open
-                            if f_info['day_high'] is not None and f_info['day_high'] > 0:
-                                df.loc[today_idx, 'High'] = latest_high
-                            if f_info['day_low'] is not None and f_info['day_low'] > 0:
-                                df.loc[today_idx, 'Low'] = latest_low
-                            if f_info['last_volume'] is not None and f_info['last_volume'] > 0:
-                                df.loc[today_idx, 'Volume'] = latest_vol
+                        now_t = now_tw()
+
+                        traded_today = None
+                        if last_k_date < now_t.date() and has_opened_today(now_t):
+                            try:
+                                intra = ticker.history(period="1d", interval="1m")
+                                traded_today = intraday_has_today(
+                                    intra.index if intra is not None else None,
+                                    today=now_t.date(),
+                                )
+                            except Exception:
+                                traded_today = False
+
+                        action, _reason = decide_kline_action(
+                            last_k_date, now=now_t, traded_today=traded_today
+                        )
+                        if latest_price > 0 and action == "append":
+                            new_timestamp = pd.Timestamp(now_t.date()).tz_localize(df.index.tz)
+                            apply_ohlcv_row(df, new_timestamp, ohlcv)
+                            df = df.sort_index()
+                        elif latest_price > 0 and action == "update":
+                            apply_ohlcv_row(df, df.index[-1], ohlcv)
+                        # action == "skip"：週末 / 盤前 / 假日 / 停牌，保持原 K 線
                 except Exception as ex:
-                    print(f"動態補齊與快閃修正失敗: {ex}")
+                    print(f"動態補齊與快閃修正失敗 {sid}: {ex}")
+                    st.sidebar.warning(f"⚠️ {sid} 今日K補齊失敗，顯示未補齊資料")
 
                 if df.empty or len(df) < 20:
                     continue
@@ -1302,10 +1334,7 @@ def run_single_scan_signal(sid, sname, webhook_url):
         f"**表面型態**：**`{status_msg}`**"
     )
 
-    from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-
-    tz_tw = _tz(_td(hours=8))
-    now_time = _dt.now(tz_tw).strftime("%m/%d %H:%M")
+    now_time = now_tw().strftime("%m/%d %H:%M")
 
     embed = {
         "title": (
@@ -1496,7 +1525,7 @@ def render_backtest_dashboard():
                     with tab2:
                         col_d1, col_d2 = st.columns(2)
                         with col_d1:
-                            default_date = all_available_dates[0] if all_available_dates else datetime.date.today()
+                            default_date = all_available_dates[0] if all_available_dates else today_tw()
                             base_date = st.date_input("📅 選擇歷史基準日", value=default_date)
                         with col_d2:
                             target_days_hist = st.slider("🔥 選擇歷史連續天數", min_value=2, max_value=5, value=2, key="slider_hist")
@@ -2016,7 +2045,7 @@ if stock_info:
     last_updated_str = stock_info.get('last_updated', '2020-01-01')
     try:
         last_updated_date = datetime.date.fromisoformat(last_updated_str)
-        days_old = (datetime.date.today() - last_updated_date).days
+        days_old = (today_tw() - last_updated_date).days
         if days_old > 7:
             st.sidebar.warning(f"⚠️ 資料已過期 {days_old} 天，建議點擊下方按鈕更新")
         else:
@@ -2922,7 +2951,7 @@ if df is not None and not df.empty:
                 ai_resp = ai_model.generate_content(decision_prompt)
                 
                 # 取得台灣時間戳記 (UTC+8)
-                tw_time = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+                tw_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
                 
                 # 寫入記憶庫與本地 JSON 檔案
                 report_entry = {
@@ -2989,7 +3018,7 @@ if df is not None and not df.empty:
                 st.download_button(
                     label="📥 一鍵打包下載全部歷史報告 (.txt)",
                     data=all_reports_txt,
-                    file_name=f"黑馬AI決策總覽_{datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y%m%d')}.txt",
+                    file_name=f"黑馬AI決策總覽_{now_tw().strftime('%Y%m%d')}.txt",
                     mime="text/plain",
                     use_container_width=True
                 )
@@ -3018,10 +3047,7 @@ if df is not None and not df.empty:
           use_container_width=True,
           help="手動測試網頁與您的 Discord 頻道是否成功對接。",
       ):
-        from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-
-        tz_tw = _tz(_td(hours=8))
-        test_time = _dt.now(tz_tw).strftime("%Y-%m-%d %H:%M:%S")
+        test_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
         test_embed = {
             "title": "✅ 秉諺的黑馬雷達連線測試",
             "description": "網頁主端控制台發送成功！手動推播管道運作良好。",

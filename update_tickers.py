@@ -70,7 +70,8 @@ def fetch_tpex_stocks():
         return {}
 
 def main():
-    print(f"[{datetime.datetime.now()}] 開始執行全台股名單更新...")
+    from tw_time import now_tw
+    print(f"[{now_tw().strftime('%Y-%m-%d %H:%M:%S')}] 開始執行全台股名單更新...")
     twse_stocks = fetch_twse_stocks()
     tpex_stocks = fetch_tpex_stocks()
     
