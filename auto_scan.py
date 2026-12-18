@@ -11,6 +11,7 @@ import pandas as pd
 
 from tw_time import now_tw, overwrite_last_row_if_today
 from signals import (
+    check_bull_resonance_signal as _check_bull_resonance_signal,
     decide_signal,
     detect_divergence,
     detect_dragon_support,
@@ -439,50 +440,8 @@ def calculate_composite_score(
 
 
 def check_bull_resonance_signal(df_scan):
-  """同步 K 線圖上的 ⭐ 多指標黃金共振邏輯 (支援當日觸發與前一日收盤確認)"""
-  if df_scan is None or len(df_scan) < 5:
-    return False, ""
-  macd_gold_cond = (df_scan["DIF"] > df_scan["DEA"]) & (
-      df_scan["DIF"].shift(1) <= df_scan["DEA"].shift(1)
-  )
-  kd_gold_cond = (df_scan["K"] > df_scan["D"]) & (
-      df_scan["K"].shift(1) <= df_scan["D"].shift(1)
-  )
-  vol_burst_cond = (df_scan["Close"] > df_scan["Open"]) & (
-      df_scan["Volume"] >= df_scan["Vol_MA5"] * 1.15
-  )
-
-  macd_gold_near = (
-      macd_gold_cond
-      | macd_gold_cond.shift(1, fill_value=False)
-      | macd_gold_cond.shift(-1, fill_value=False)
-  )
-  kd_gold_near = (
-      kd_gold_cond
-      | kd_gold_cond.shift(1, fill_value=False)
-      | kd_gold_cond.shift(-1, fill_value=False)
-  )
-  bull_res = (
-      kd_gold_cond
-      & (
-          macd_gold_near
-          | (
-              vol_burst_cond
-              & (df_scan["MACD_Hist"] > df_scan["MACD_Hist"].shift(1))
-          )
-      )
-  ) | (macd_gold_cond & kd_gold_near)
-
-  if bool(bull_res.iloc[-1]):
-    return True, "⭐【多指標共振】今日 KD+MACD 同步轉強買點！"
-  elif (
-      len(bull_res) >= 2
-      and bool(bull_res.iloc[-2])
-      and float(df_scan["Close"].iloc[-1]) >= float(df_scan["Low"].iloc[-2])
-  ):
-    return True, "⭐【多指標共振】昨日金星確認＋今日守穩續攻！"
-  return False, ""
-
+  """金星判定已抽到 signals.py 與回測共用，零未來函數（修 P1-9）。"""
+  return _check_bull_resonance_signal(df_scan)
 
 # ==============================================================================
 # 💥 【V38.0 升級：大盤自適應雙軌分流 + ⭐金星共振與自選股 VIP 保送引擎】
