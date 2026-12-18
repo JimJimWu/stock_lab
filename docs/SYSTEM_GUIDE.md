@@ -7,6 +7,7 @@
 - `app.py`：Streamlit 網頁儀表板（戰情室、自選股、K 線、回測中心、AI 百科與決策官）。
 - `auto_scan.py`：背景自動掃描，GitHub Actions 排程執行，符合資格者推播 Discord。
 - `backtest_processor.py`：回測引擎，讀原始訊號紀錄、寫回測報表。
+- `update_tickers.py`：更新全市場上市／上櫃名單，產出 `full_market_dict.json`。
 - 共用模組（同一份判定，避免網頁與掃描漂移）：
   - `signals.py`：五大訊號＋金星判定、優先序、Top5 挑選、量能流向、葛蘭碧八條。
   - `data_layer.py`：綜合評分、結構支撐位計算。
@@ -17,6 +18,8 @@
   - `perf_cache.py`：TTL 快取（成功長快取、失敗短快取）。
   - `ticker_map.py`：上市 .TW／上櫃 .TWO 後綴依官方名單對照。
   - `version.py`：版本號單一來源（目前 V46）。
+- 資料檔（根目錄）：`watchlist.json` 自選股、`industry_db.json` AI 產業百科（皆與 Google Sheets 同步）、`full_market_dict.json` 全市場名單、`signal_history.csv` 訊號原始紀錄（唯讀）、`signal_history_backtest.csv` 回測報表、`tracker_state.json` 推播去重狀態、`radar_elite.json` 精英名單。
+- 資料夾：`docs/` 說明文件、`tests/` 單元測試、`archive/` 封存資料（紀元重置前的舊訊號與報表在 `archive/pre-v46-2026-12-18/`）。
 
 ## 五大訊號＋金星＋葛蘭碧
 
