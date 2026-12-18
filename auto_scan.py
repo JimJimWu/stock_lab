@@ -10,6 +10,13 @@ import yfinance as yf
 import pandas as pd
 
 from tw_time import now_tw, overwrite_last_row_if_today
+from signals import (
+    decide_signal,
+    detect_divergence,
+    detect_dragon_support,
+    select_top_buy_candidates,
+    split_candidates,
+)
 
 # 取得當前腳本所在的目錄
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -603,70 +610,40 @@ def scan_and_notify(
       else "💤 區間整理"
   )
 
-  # === 訊號判定 ===
-  status_msg = "⚖️ 區間溫和"
-  signals_triggered = False
+  # === 訊號判定（共用 signals.py，修 P0-6/P1-3/P1-4）===
+  # 優先序：出貨陷阱 > 金星 > 潛龍 > 突破 > 惜售 > 背離
+  # 陷阱為獨立警示，金星只能附加註記、不能取消陷阱；
+  # 強勢突破另加價格條件（收盤 > 20MA 且 > 昨收）。
   color_hex = 15158332 if price_change >= 0 else 3066993
 
   # 🌟 檢查是否觸發 K 線圖上的【⭐ 多指標共振金星】
   has_star, star_msg = check_bull_resonance_signal(df_scan)
+  chip_dumping = "倒貨" in chip_flow_status
 
-  if vol_ratio >= 1.15:
-    if "倒貨" in chip_flow_status and not has_star:
-      status_msg = "💀【出貨陷阱】爆量但主力高檔倒貨！"
-      color_hex = 7368816
-      signals_triggered = True
-    elif market_regime["allow_breakout"]:
-      status_msg = "🚨【強勢突破】量能爆發且籌碼健康！"
-      color_hex = 16711680
-      signals_triggered = True
-  elif vol_ratio < 0.7:
-    if current_price >= last["MA5"] and (last["RSI"] >= 50 or inst_val > 15):
-      status_msg = "💎【大戶惜售】量縮鎖碼，籌碼穩定"
-      color_hex = 3447003
-      signals_triggered = True
-
-  try:
-    ma60, ma240 = last.get("MA60", 0), last.get("MA240", 0)
-    vol_ma20 = df_scan["Volume"].rolling(20).mean().iloc[-1]
-    if pd.notna(ma60) and pd.notna(ma240) and pd.notna(vol_ma20):
-      is_near_ma60 = abs(current_price - ma60) / ma60 <= 0.06
-      is_near_ma240 = abs(current_price - ma240) / ma240 <= 0.06
-      if (
-          (is_near_ma60 or is_near_ma240)
-          and (today_volume < vol_ma20 * 0.5)
-          and (last["RSI"] <= 35)
-          and ("倒貨" not in chip_flow_status)
-      ):
-        if vol_ma20 > 250 and inst_val > 1.0:
-          support_type = "年線(240MA)" if is_near_ma240 else "季線(60MA)"
-          status_msg = f"🐉【深水區潛龍】測 {support_type} (籌碼安全)！"
-          color_hex = 16766720
-          signals_triggered = True
-  except Exception:
-    pass
-
-  if not signals_triggered and len(df_scan) >= 10:
-    past_min_close = df_scan.iloc[-10:-1]["Close"].min()
-    past_min_rsi = df_scan.iloc[-10:-1]["RSI"].min()
-    if (
-        (current_price <= past_min_close)
-        and (last["RSI"] > past_min_rsi)
-        and (last["RSI"] < 40)
-        and ("倒貨" not in chip_flow_status)
-    ):
-      status_msg = "🔥【低檔底背離】下跌力道竭盡，醞釀強彈！"
-      color_hex = 16744192
-      signals_triggered = True
-
-  # 🌟 若觸發【⭐ 多指標共振金星】，無條件點亮警報！
-  if has_star:
-    if not signals_triggered or "出貨陷阱" in status_msg:
-      status_msg = star_msg
-    else:
-      status_msg = f"{star_msg} ＋ {status_msg}"
-    color_hex = 16766720
-    signals_triggered = True
+  decision = decide_signal(
+      vol_ratio=vol_ratio,
+      chip_dumping=chip_dumping,
+      allow_breakout=market_regime["allow_breakout"],
+      current_price=current_price,
+      prev_close=prev_price,
+      ma20=last.get("MA20"),
+      ma5=last.get("MA5"),
+      rsi=last["RSI"],
+      inst_val=inst_val,
+      has_star=has_star,
+      star_msg=star_msg,
+      dragon_support=detect_dragon_support(
+          df_scan, current_price, today_volume, last["RSI"],
+          chip_dumping, inst_val,
+      ),
+      divergence=detect_divergence(
+          df_scan, current_price, last["RSI"], chip_dumping),
+  )
+  status_msg = decision["status_msg"]
+  signals_triggered = decision["triggered"]
+  is_trap = decision["is_trap"]
+  if decision["color_hex"] is not None:
+    color_hex = decision["color_hex"]
 
   # === 組合結果並回傳 ===
   if signals_triggered:
@@ -678,7 +655,7 @@ def scan_and_notify(
         vol_ratio,
         is_long_term_growth=fin_trend["is_long_term_growth"],
         is_q_dip=fin_trend["is_q_dip_opportunity"],
-        signal_type=status_msg,
+        signal_type=decision["primary"]["msg"],  # 評分只看主訊號，陷阱不拿金星共振加分
     )
 
     ann_gm_str = (
@@ -705,9 +682,14 @@ def scan_and_notify(
 
     now_time = now_tw().strftime("%m/%d %H:%M")
 
-    vip_prefix = "🌟【自選股金星共振】" if (is_vip_watchlist and has_star) else (
-        "⭐【多指標金星共振】" if has_star else "🚨 黑馬雷達警戒"
-    )
+    if is_trap:
+      vip_prefix = "💀【出貨陷阱警示】"
+    elif is_vip_watchlist and has_star:
+      vip_prefix = "🌟【自選股金星共振】"
+    elif has_star:
+      vip_prefix = "⭐【多指標金星共振】"
+    else:
+      vip_prefix = "🚨 黑馬雷達警戒"
     embed = {
         "title": f"{vip_prefix}：{sname} ({sid})",
         "description": alert_description,
@@ -765,6 +747,9 @@ def scan_and_notify(
         "current_price": current_price,
         "status_msg": status_msg,
         "has_star": has_star,
+        "is_trap": is_trap,
+        "primary_key": decision["primary"]["key"] if decision["primary"] else None,
+        "secondary_keys": [s["key"] for s in decision["secondary"]],
         "is_vip": is_vip_watchlist,
         "embed": embed,
     }
@@ -835,7 +820,12 @@ def run_all_scan():
       print(f"寫入 radar_elite.json 失敗: {e}")
 
   if daily_candidates:
-    daily_candidates.sort(key=lambda x: x["score"], reverse=True)
+    # P1-6：陷阱不參與 Top5 買訊競爭，另走警示推播
+    buy_candidates, trap_candidates = split_candidates(daily_candidates)
+    top_buy_sids = {
+        id(c) for c in select_top_buy_candidates(daily_candidates)
+    }
+    daily_candidates = buy_candidates + trap_candidates
 
     last_day_path = "tracker_state.json"
     tracker_data = {}
@@ -864,22 +854,35 @@ def run_all_scan():
       # 2. 跨日連續通報
       if last_scan_date != today_date_str:
         if ticker in last_day_signals and last_day_signals[ticker] == signal_type:
-          send_discord_webhook(
-              DEFAULT_DISCORD_WEBHOOK,
-              f"🔥 **【連續鎖碼通知】** {stock['sname']} 連續多日維持 {signal_type}！",
-          )
+          if stock.get("is_trap"):
+            send_discord_webhook(
+                DEFAULT_DISCORD_WEBHOOK,
+                f"💀 **【連續出貨警示】** {stock['sname']} 連續多日維持 {signal_type}，請留意風險！",
+            )
+          else:
+            send_discord_webhook(
+                DEFAULT_DISCORD_WEBHOOK,
+                f"🔥 **【連續鎖碼通知】** {stock['sname']} 連續多日維持 {signal_type}！",
+            )
 
       new_signals[ticker] = signal_type
 
-      # 3. 推播條件：(全市場 Top 5 且 >= 25分) OR (🌟 VIP 自選股觸發 ⭐金星共振 / 🐉潛龍 / 🔥底背離 保送推播！)
-      is_top5_qualified = (stock in daily_candidates[:5]) and (stock["score"] >= 25.0)
-      is_vip_star_or_bottom = stock.get("is_vip", False) and (
-          stock.get("has_star", False)
-          or "潛龍" in signal_type
-          or "底背離" in signal_type
+      # 3. 推播條件：買訊 (Top 5 且 >= 25分，陷阱不佔名額)
+      #    OR (🌟 VIP 自選股 ⭐金星 / 🐉潛龍 / 🔥底背離 保送)
+      #    OR (💀 出貨陷阱獨立警示推播，不看分數、不佔 Top5)
+      is_top5_qualified = id(stock) in top_buy_sids
+      is_trap_alert = stock.get("is_trap", False)
+      is_vip_star_or_bottom = (
+          not is_trap_alert
+          and stock.get("is_vip", False)
+          and (
+              stock.get("has_star", False)
+              or "潛龍" in signal_type
+              or "底背離" in signal_type
+          )
       )
 
-      if is_top5_qualified or is_vip_star_or_bottom:
+      if is_top5_qualified or is_vip_star_or_bottom or is_trap_alert:
         is_duplicate_today = (last_scan_date == today_date_str) and (
             last_day_signals.get(ticker) == signal_type
         )

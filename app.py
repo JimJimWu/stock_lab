@@ -52,6 +52,13 @@ from tw_time import (
     now_tw,
     today_tw,
 )
+from signals import (
+    decide_signal,
+    detect_divergence,
+    detect_dragon_support,
+    select_top_buy_candidates,
+    split_candidates,
+)
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -1239,68 +1246,38 @@ def run_single_scan_signal(sid, sname, webhook_url):
       else "💤 區間整理"
   )
 
-  status_msg = "⚖️ 區間溫和"
-  signals_triggered = False
-
-  # 🌟 優先檢查是否觸發 K 線圖上的【⭐ 多指標共振金星】
+  # === 訊號判定（共用 signals.py，修 P0-6/P1-3/P1-4）===
+  # 優先序：出貨陷阱 > 金星 > 潛龍 > 突破 > 惜售 > 背離
+  # 陷阱為獨立警示，金星只能附加註記、不能取消陷阱；
+  # 強勢突破另加價格條件（收盤 > 20MA 且 > 昨收）。
+  # 網頁版無大盤 regime 判定，allow_breakout 維持舊行為 True。
   has_star, star_msg = check_bull_resonance_signal(df_scan)
+  chip_dumping = "倒貨" in chip_flow_status
 
-  if vol_ratio >= 1.15:
-    if "倒貨" in chip_flow_status and not has_star:
-      status_msg = "💀【出貨陷阱】爆量但主力高檔倒貨！"
-      color_hex = 7368816
-      signals_triggered = True
-    else:
-      status_msg = "🚨【強勢突破】量能爆發且籌碼健康！"
-      color_hex = 16711680
-      signals_triggered = True
-  elif vol_ratio < 0.7:
-    if current_price >= last["MA5"] and (last["RSI"] >= 50 or inst_val > 15):
-      status_msg = "💎【大戶惜售】量縮鎖碼，籌碼穩定"
-      color_hex = 3447003
-      signals_triggered = True
-
-  try:
-    ma60, ma240 = last.get("MA60", 0), last.get("MA240", 0)
-    vol_ma20 = df_scan["Volume"].rolling(20).mean().iloc[-1]
-    if pd.notna(ma60) and pd.notna(ma240) and pd.notna(vol_ma20):
-      is_near_ma60 = abs(current_price - ma60) / ma60 <= 0.06
-      is_near_ma240 = abs(current_price - ma240) / ma240 <= 0.06
-      if (
-          (is_near_ma60 or is_near_ma240)
-          and (today_volume < vol_ma20 * 0.5)
-          and (last["RSI"] <= 35)
-          and ("倒貨" not in chip_flow_status)
-      ):
-        if vol_ma20 > 250 and inst_val > 1.0:
-          support_type = "年線(240MA)" if is_near_ma240 else "季線(60MA)"
-          status_msg = f"🐉【深水區潛龍】測 {support_type} (籌碼安全)！"
-          color_hex = 16766720
-          signals_triggered = True
-  except Exception:
-    pass
-
-  if not signals_triggered and len(df_scan) >= 10:
-    past_min_close = df_scan.iloc[-10:-1]["Close"].min()
-    past_min_rsi = df_scan.iloc[-10:-1]["RSI"].min()
-    if (
-        (current_price <= past_min_close)
-        and (last["RSI"] > past_min_rsi)
-        and (last["RSI"] < 40)
-        and ("倒貨" not in chip_flow_status)
-    ):
-      status_msg = "🔥【低檔底背離】下跌力道竭盡，醞釀強彈！"
-      color_hex = 16744192
-      signals_triggered = True
-
-  # 🌟 若觸發【⭐ 多指標共振金星】，無條件點亮警報（或與既有訊號雙重疊加）！
-  if has_star:
-    if not signals_triggered or "出貨陷阱" in status_msg:
-      status_msg = star_msg
-    else:
-      status_msg = f"{star_msg} ＋ {status_msg}"
-    color_hex = 16766720  # 耀眼金黃色邊框
-    signals_triggered = True
+  decision = decide_signal(
+      vol_ratio=vol_ratio,
+      chip_dumping=chip_dumping,
+      allow_breakout=True,
+      current_price=current_price,
+      prev_close=prev_price,
+      ma20=last.get("MA20"),
+      ma5=last.get("MA5"),
+      rsi=last["RSI"],
+      inst_val=inst_val,
+      has_star=has_star,
+      star_msg=star_msg,
+      dragon_support=detect_dragon_support(
+          df_scan, current_price, today_volume, last["RSI"],
+          chip_dumping, inst_val,
+      ),
+      divergence=detect_divergence(
+          df_scan, current_price, last["RSI"], chip_dumping),
+  )
+  status_msg = decision["status_msg"]
+  signals_triggered = decision["triggered"]
+  is_trap = decision["is_trap"]
+  if decision["color_hex"] is not None:
+    color_hex = decision["color_hex"]
 
   if signals_triggered:
     fin_trend = get_financial_margin_trend(sid)
@@ -1309,7 +1286,7 @@ def run_single_scan_signal(sid, sname, webhook_url):
         vol_ratio,
         is_long_term_growth=fin_trend["is_long_term_growth"],
         is_q_dip=fin_trend["is_q_dip_opportunity"],
-        signal_type=status_msg,
+        signal_type=decision["primary"]["msg"],  # 評分只看主訊號，陷阱不拿金星共振加分
     )
 
     ann_gm_str = (
@@ -1338,7 +1315,7 @@ def run_single_scan_signal(sid, sname, webhook_url):
 
     embed = {
         "title": (
-            f"{'⭐ 金星共振警報' if has_star else '🚨 黑馬雷達警戒'}：{sname}"
+            f"{'💀 出貨陷阱警示' if is_trap else ('⭐ 金星共振警報' if has_star else '🚨 黑馬雷達警戒')}：{sname}"
             f" ({sid})"
         ),
         "description": alert_description,
@@ -1395,6 +1372,9 @@ def run_single_scan_signal(sid, sname, webhook_url):
         "current_price": current_price,
         "status_msg": status_msg,
         "has_star": has_star,
+        "is_trap": is_trap,
+        "primary_key": decision["primary"]["key"] if decision["primary"] else None,
+        "secondary_keys": [s["key"] for s in decision["secondary"]],
         "embed": embed,
     }
   return None
@@ -3071,17 +3051,25 @@ if df is not None and not df.empty:
                     time.sleep(0.2)
                 
                 if daily_candidates:
-                    daily_candidates.sort(key=lambda x: x.get('score', 0), reverse=True)
-                    
+                    # P1-6：陷阱不佔 Top5 買訊名額，另走警示推播
+                    buy_candidates, trap_candidates = split_candidates(daily_candidates)
+                    daily_candidates = buy_candidates + trap_candidates
+
                     for stock in daily_candidates:
                         log_signal_to_csv(stock['sid'], stock['sname'], stock['current_price'], stock['embed'])
-                    
-                    top_targets = [s for s in daily_candidates if s.get('score', 0) >= 25.0][:5]
+
+                    top_targets = select_top_buy_candidates(daily_candidates)
                     for stock in top_targets:
                         send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
                         time.sleep(0.5)
-                    
-                    st.success(f"🎉 掃描完成！共偵測到 {len(daily_candidates)} 檔訊號，已將達標精華 Top {len(top_targets)} 推播至 Discord。")
+                    for stock in trap_candidates:
+                        send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
+                        time.sleep(0.5)
+
+                    st.success(f"🎉 掃描完成！共偵測到 {len(daily_candidates)} 檔訊號，已將達標精華 Top {len(top_targets)} 推播至 Discord，另有 {len(trap_candidates)} 檔出貨陷阱警示獨立推播。")
+                    if trap_candidates:
+                        st.warning("💀 出貨陷阱警示：" + "、".join(
+                            f"{s['sname']} ({s['sid']})" for s in trap_candidates))
                     st.toast(f"✅ 成功推送 Top {len(top_targets)} 檔黑馬至 Discord！", icon="🚀")
                     st.balloons()
                     time.sleep(2.5)
