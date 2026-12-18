@@ -75,7 +75,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -113,7 +113,20 @@ from cloud_sync import (
     save_local_tombstones,
     write_state,
 )
-DEFAULT_DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK") or ""
+from signal_log import (
+    SIGNAL_HISTORY_PATH,
+    load_elite,
+    log_signal_to_csv as _log_signal_to_csv,
+    send_discord as _send_discord,
+)
+
+# webhook 先讀 Streamlit Secrets，再 fallback 環境變數（修 P1-15）
+try:
+    DEFAULT_DISCORD_WEBHOOK = st.secrets.get("DISCORD_WEBHOOK", "") or ""
+except Exception:
+    DEFAULT_DISCORD_WEBHOOK = ""
+if not DEFAULT_DISCORD_WEBHOOK:
+    DEFAULT_DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK") or ""
 
 # --- 2. 全域時間與看盤時段判定（台灣時間，修 P0-3） ---
 now = now_tw()
@@ -684,16 +697,12 @@ def load_stock_dict():
     for sid in deleted:
         current_data.pop(sid, None)
 
-    if os.path.exists("radar_elite.json"):
-      try:
-        with open("radar_elite.json", "r", encoding="utf-8") as f:
-          radar_stocks = json.load(f)
-          for sid, sname in radar_stocks.items():
-            clean_r_sid = str(sid).split(".")[0].strip()
-            if clean_r_sid not in current_data and clean_r_sid not in deleted:
-              current_data[clean_r_sid] = f"{_formatted(clean_r_sid, sname)} (⚡雷達)"
-      except Exception:
-        pass
+    # radar_elite 含日期，過期名單不載入（修 P1-14）；路徑以 BASE_DIR 為準（P1-13）
+    radar_stocks, _elite_date, _elite_stale = load_elite(today_tw().strftime("%Y-%m-%d"))
+    if not _elite_stale:
+      for clean_r_sid, sname in radar_stocks.items():
+        if clean_r_sid not in current_data and clean_r_sid not in deleted:
+          current_data[clean_r_sid] = f"{_formatted(clean_r_sid, sname)} (⚡雷達)"
 
     return current_data
 
@@ -712,28 +721,9 @@ def save_stock_dict(data, deleted_sids=(), added_sids=()):
         print(f"儲存 {DICT_FILE} 失敗: {e}")
         return False
 
-# 💥 【V34.2 升級：富文本量化回測記錄器】
+# 💥 【V34.2 升級：富文本量化回測記錄器】共用 signal_log（csv 跳脫/去重/純代號，修 P1-11）
 def log_signal_to_csv(sid, sname, price, embed):
-    log_file = "signal_history.csv"
-    now_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
-    file_exists = os.path.isfile(log_file)
-    
-    try:
-        pure_sname = sname.split("(")[1].split(")")[0] if ("(" in sname and ")" in sname) else sname
-        desc = embed.get("description", "").replace("*", "").replace("`", "").replace("\n", " | ")
-        tech_vol = ""
-        for field in embed.get("fields", []):
-            if "技術" in field.get("name", ""):
-                tech_vol = field.get("value", "").replace("\n", " | ").replace("`", "")
-        
-        with open(log_file, mode='a', encoding='utf-8-sig', newline='') as f:
-            if not file_exists:
-                f.write("日期時間,股票代號,股票名稱,觸發價格,核心訊號,技術與量能\n")
-            clean_desc = desc.replace(',', '，')
-            clean_tech = tech_vol.replace(',', '，')
-            f.write(f"{now_time},{sid},{pure_sname},{price},{clean_desc},{clean_tech}\n")
-    except Exception as e:
-        print(f"寫入 CSV 失敗: {e}")
+    return _log_signal_to_csv(sid, sname, price, embed)
 
 if 'STOCK_DICT' not in st.session_state:
     st.session_state['STOCK_DICT'] = load_stock_dict()
@@ -1141,18 +1131,9 @@ def get_realtime_order(sid):
             continue
     return 0, 0, 0, 0
 
-# --- Discord Webhook ---
+# --- Discord Webhook --- 共用 signal_log：檢查回傳、429 有限重試（修 P1-15）
 def send_discord_webhook(webhook_url, embed_data):
-    if not webhook_url:
-        return False, "未填寫 Discord Webhook URL"
-    try:
-        payload = {"embeds": [embed_data]}
-        response = requests.post(webhook_url, json=payload, timeout=5)
-        if response.status_code in [200, 204]:
-            return True, "發送成功！"
-        return False, f"發送失敗，狀態碼: {response.status_code}"
-    except Exception as e:
-        return False, f"發送異常: {str(e)}"
+    return _send_discord(webhook_url, embed_data)
 
 # ==============================================================================
 # 💥 全方位評分引擎 (兼容量能爆發、量縮惜售、深水潛龍、底背離與 ⭐多指標共振)
@@ -1463,7 +1444,7 @@ def render_backtest_dashboard():
         """, unsafe_allow_html=True)
 
     with col_main:
-        log_file_path = "signal_history.csv"
+        log_file_path = SIGNAL_HISTORY_PATH
         if os.path.exists(log_file_path):
             try:
                 df_history = pd.read_csv(log_file_path, encoding="utf-8-sig", on_bad_lines='skip')
@@ -1542,7 +1523,7 @@ def render_backtest_dashboard():
     st.markdown("---")
     st.markdown("## 📈 策略多週期持股勝率模擬分析儀")
     
-    file_path = "signal_history_backtest.csv"
+    file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_history_backtest.csv")
     if not os.path.exists(file_path):
         st.warning(f"尚未偵測到 {file_path}，請確認回測引擎是否已執行完畢。")
         return 
@@ -2158,15 +2139,15 @@ with st.sidebar.expander("🛠️ 系統後勤工具", expanded=False):
     )
 
     st.markdown("**策略回測分析**")
-    if os.path.exists("signal_history.csv"):
-        with open("signal_history.csv", "rb") as f:
+    if os.path.exists(SIGNAL_HISTORY_PATH):
+        with open(SIGNAL_HISTORY_PATH, "rb") as f:
             st.download_button("📥 下載策略回測日誌", f.read(), "signal_history.csv", "text/csv", use_container_width=True)
         
         st.markdown("<span style='font-size: 13px; color: #94a3b8;'>🔄 **維護與還原 (覆蓋現有日誌)**</span>", unsafe_allow_html=True)
         uploaded_csv = st.file_uploader("上傳 CSV", type=["csv"], label_visibility="collapsed")
         if uploaded_csv is not None:
             try:
-                with open("signal_history.csv", "wb") as f:
+                with open(SIGNAL_HISTORY_PATH, "wb") as f:
                     f.write(uploaded_csv.getbuffer())
                 st.success("✅ 乾淨的回測日誌已成功覆蓋上傳！")
             except Exception as e:
@@ -3086,18 +3067,24 @@ if df is not None and not df.empty:
                         log_signal_to_csv(stock['sid'], stock['sname'], stock['current_price'], stock['embed'])
 
                     top_targets = select_top_buy_candidates(daily_candidates)
-                    for stock in top_targets:
-                        send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
-                        time.sleep(0.5)
-                    for stock in trap_candidates:
-                        send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
+                    push_ok = 0
+                    push_fail = []
+                    for stock in top_targets + trap_candidates:
+                        ok, msg = send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
+                        if ok:
+                            push_ok += 1
+                        else:
+                            push_fail.append(f"{stock['sname']}（{msg}）")
                         time.sleep(0.5)
 
-                    st.success(f"🎉 掃描完成！共偵測到 {len(daily_candidates)} 檔訊號，已將達標精華 Top {len(top_targets)} 推播至 Discord，另有 {len(trap_candidates)} 檔出貨陷阱警示獨立推播。")
+                    st.success(f"🎉 掃描完成！共偵測到 {len(daily_candidates)} 檔訊號，達標精華 Top {len(top_targets)}、出貨陷阱警示 {len(trap_candidates)} 檔，Discord 實際推播成功 {push_ok} 則。")
+                    if push_fail:
+                        st.error("❌ 以下推播失敗（未假裝成功，請檢查 webhook 後重試）：" + "、".join(push_fail))
                     if trap_candidates:
                         st.warning("💀 出貨陷阱警示：" + "、".join(
                             f"{s['sname']} ({s['sid']})" for s in trap_candidates))
-                    st.toast(f"✅ 成功推送 Top {len(top_targets)} 檔黑馬至 Discord！", icon="🚀")
+                    if push_ok:
+                        st.toast(f"✅ 成功推送 {push_ok} 則至 Discord！", icon="🚀")
                     st.balloons()
                     time.sleep(2.5)
                     st.rerun()
