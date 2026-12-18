@@ -41,6 +41,15 @@ else:
 WATCHLIST_CLOUD_KEY = "__WATCHLIST_DATA__"
 DICT_FILE = "watchlist.json"
 INDUSTRY_DB_FILE = "industry_db.json"
+# 雲端同步核心（合併 / tombstone 刪除紀錄 / 安全寫入）抽到 cloud_sync.py，可獨立測試
+from cloud_sync import (
+    empty_state as _empty_sync_state,
+    load_local_tombstones,
+    merge_states,
+    parse_records,
+    save_local_tombstones,
+    write_state,
+)
 DEFAULT_DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK") or ""
 
 # --- 2. 全域時間與看盤時段判定 ---
@@ -122,55 +131,79 @@ def get_google_sheet():
     client = gspread.authorize(creds)
     return client.open_by_url(st.secrets["SHEET_URL"]).sheet1
 
-def sync_all_to_cloud(industry_db_dict, watchlist_dict=None):
-    """將產業百科與自選股名單一併安全寫入 Google Sheets 與本地暫存檔"""
+def _load_cloud_state():
+    """讀雲端現況（含刪除紀錄 tombstone）；連不上回傳 (None, 本地備援狀態)。"""
+    local_del_wl, local_del_ind = load_local_tombstones()
+    try:
+        sheet = get_google_sheet()
+        state = parse_records(sheet.get_all_records())
+    except Exception as e:
+        print(f"讀取雲端試算表失敗，改用本地備份: {e}")
+        state = _empty_sync_state()
+        state["deleted_watchlist"] = local_del_wl
+        state["deleted_industry"] = local_del_ind
+        return None, state
+    state["deleted_watchlist"] |= local_del_wl
+    state["deleted_industry"] |= local_del_ind
+    for sid in state["deleted_watchlist"]:
+        state["watchlist"].pop(sid, None)
+    for sid in state["deleted_industry"]:
+        state["industry"].pop(sid, None)
+    return sheet, state
+
+def _write_local_sync_files(state):
+    """把合併後狀態寫回本地暫存檔與刪除紀錄。"""
+    with open(DICT_FILE, "w", encoding="utf-8") as f:
+        json.dump(state["watchlist"], f, ensure_ascii=False, indent=4)
+    with open(INDUSTRY_DB_FILE, "w", encoding="utf-8") as f:
+        json.dump(state["industry"], f, ensure_ascii=False, indent=4)
+    save_local_tombstones(state["deleted_watchlist"], state["deleted_industry"])
+
+def sync_all_to_cloud(industry_db_dict, watchlist_dict=None, deleted_watchlist=(), deleted_industry=(), added_watchlist=(), updated_industry=()):
+    """將產業百科與自選股同步到 Google Sheets。
+
+    資料安全原則：寫入前先重讀雲端合併（舊 session 不會洗掉新資料）、
+    永不先清空整張表、刪除以 tombstone 保存不會復活。
+    deleted_* 為本次明確刪除，added_watchlist / updated_industry 為本次
+    明確新增或更新（重新加入時移除 tombstone）。
+    """
     try:
         clean_db = {str(k): v for k, v in industry_db_dict.items() if str(k) != WATCHLIST_CLOUD_KEY}
-        with open(INDUSTRY_DB_FILE, "w", encoding="utf-8") as f:
-            json.dump(clean_db, f, ensure_ascii=False, indent=4)
-        
+
         if watchlist_dict is not None:
             pure_wl = {str(k): v for k, v in watchlist_dict.items() if "(⚡雷達)" not in str(v)}
-            with open(DICT_FILE, "w", encoding="utf-8") as f:
-                json.dump(pure_wl, f, ensure_ascii=False, indent=4)
+        elif os.path.exists(DICT_FILE):
+            with open(DICT_FILE, "r", encoding="utf-8") as f:
+                pure_wl = json.load(f)
         else:
-            if os.path.exists(DICT_FILE):
-                with open(DICT_FILE, "r", encoding="utf-8") as f:
-                    pure_wl = json.load(f)
-            else:
-                pure_wl = DEFAULT_STOCKS.copy()
+            pure_wl = DEFAULT_STOCKS.copy()
 
-        sheet = get_google_sheet()
-        rows = [[WATCHLIST_CLOUD_KEY, json.dumps(pure_wl, ensure_ascii=False)]]
-        for sid, data in clean_db.items():
-            rows.append([str(sid), json.dumps(data, ensure_ascii=False)])
-        
-        sheet.clear()
-        sheet.append_row(["sid", "data"])
-        sheet.append_rows(rows)
+        sheet, cloud_state = _load_cloud_state()
+        merged = merge_states(
+            cloud_state,
+            incoming_watchlist=pure_wl,
+            incoming_industry=clean_db,
+            deleted_watchlist=deleted_watchlist,
+            deleted_industry=deleted_industry,
+            added_watchlist=added_watchlist,
+            updated_industry=updated_industry,
+        )
+
+        if sheet is None:
+            # 雲端連不上：只寫本地（含刪除紀錄），下次連上再合併上雲
+            _write_local_sync_files(merged)
+            return False
+
+        write_state(sheet, merged)
+        _write_local_sync_files(merged)
         return True
     except Exception as e:
         print(f"雲端同步寫入失敗: {e}")
         return False
 
 def load_cloud_master_data():
-    """一次性從 Google Sheets 讀取【自選股名單】與【產業百科】，並與本地檔案智慧取聯集合併"""
-    cloud_wl = {}
-    cloud_db = {}
-    try:
-        sheet = get_google_sheet()
-        records = sheet.get_all_records()
-        for row in records:
-            sid_key = str(row.get('sid', '')).strip()
-            raw_json = row.get('data', '')
-            if not sid_key or not raw_json:
-                continue
-            if sid_key == WATCHLIST_CLOUD_KEY:
-                cloud_wl = json.loads(raw_json)
-            else:
-                cloud_db[sid_key] = json.loads(raw_json)
-    except Exception as e:
-        print(f"讀取雲端試算表失敗，改用本地備份: {e}")
+    """從 Google Sheets 讀取自選股與產業百科，與本地百科合併（刪除紀錄優先）。"""
+    _, state = _load_cloud_state()
 
     local_db = {}
     if os.path.exists(INDUSTRY_DB_FILE):
@@ -179,7 +212,9 @@ def load_cloud_master_data():
                 local_db = json.load(f)
         except Exception:
             pass
-    merged_db = {**local_db, **cloud_db}
+    merged_db = {**local_db, **state["industry"]}
+    for sid in state["deleted_industry"]:
+        merged_db.pop(sid, None)
 
     try:
         with open(INDUSTRY_DB_FILE, "w", encoding="utf-8") as f:
@@ -187,7 +222,7 @@ def load_cloud_master_data():
     except Exception:
         pass
 
-    return cloud_wl, merged_db
+    return state["watchlist"], merged_db
 
 def load_industry_db():
     _, merged_db = load_cloud_master_data()
@@ -553,69 +588,63 @@ def load_full_market():
 
 # --- 永久資料庫讀寫 (V43.0 自動雲端持久化版) ---
 def load_stock_dict():
-    current_data = {k: f"{k} ({v})" if str(k) not in str(v) else str(v) for k, v in DEFAULT_STOCKS.items()}
-    
+    """讀自選股：本地檔 + 雲端合併，刪除紀錄優先；預設名單只在首次初始化種入。"""
+    def _formatted(sid, name):
+        pure_name = str(name).replace(str(sid), "").replace("台股代號", "").replace("(", "").replace(")", "").strip()
+        return f"{sid} ({pure_name})"
+
+    _, cloud_state = _load_cloud_state()
+    cloud_wl = cloud_state["watchlist"]
+    deleted = cloud_state["deleted_watchlist"]
+
+    local_data = None
     if os.path.exists(DICT_FILE):
         try:
             with open(DICT_FILE, "r", encoding="utf-8") as f:
                 saved_data = json.load(f)
-            if saved_data and isinstance(saved_data, dict):
-                for k, v in saved_data.items():
-                    pure_name = str(v).replace(str(k), "").replace("台股代號", "").replace("(", "").replace(")", "").strip()
-                    current_data[str(k)] = f"{k} ({pure_name})"
+            if isinstance(saved_data, dict):
+                local_data = saved_data
         except Exception as e:
             print(f"讀取 {DICT_FILE} 失敗: {e}")
-    
-    try:
-        cloud_wl, db = load_cloud_master_data()
-        if cloud_wl and isinstance(cloud_wl, dict):
-            for k, v in cloud_wl.items():
-                pure_name = str(v).replace(str(k), "").replace("台股代號", "").replace("(", "").replace(")", "").strip()
-                current_data[str(k)] = f"{k} ({pure_name})"
-                
-        #for sid, info in db.items():
-             #sid_str = str(sid).strip()
-             #if sid_str not in current_data and sid_str != WATCHLIST_CLOUD_KEY:
-                 #company_name = info.get("name", "未知名稱").replace("台股代號 ", "")
-                 #if sid_str in company_name:
-                     #current_data[sid_str] = company_name
-                 #else:
-                     #current_data[sid_str] = f"{sid_str} ({company_name})"
-    except Exception:
-        pass
-    
+
+    # 首次初始化（本地無檔、雲端無名單、也沒有刪除紀錄）才種入預設名單，
+    # 之後刪掉預設股不會再被塞回來。
+    first_init = local_data is None and not cloud_wl and not deleted
+    current_data = {}
+    if first_init:
+        current_data = {k: _formatted(k, v) for k, v in DEFAULT_STOCKS.items()}
+    if local_data:
+        for k, v in local_data.items():
+            current_data[str(k)] = _formatted(k, v)
+    for k, v in cloud_wl.items():
+        current_data[str(k)] = _formatted(k, v)
+    for sid in deleted:
+        current_data.pop(sid, None)
+
     if os.path.exists("radar_elite.json"):
       try:
         with open("radar_elite.json", "r", encoding="utf-8") as f:
           radar_stocks = json.load(f)
           for sid, sname in radar_stocks.items():
             clean_r_sid = str(sid).split(".")[0].strip()
-            if clean_r_sid not in current_data:
-              pure_name = (
-                  str(sname)
-                  .replace(str(sid), "")
-                  .replace(clean_r_sid, "")
-                  .replace("台股代號", "")
-                  .replace("(", "")
-                  .replace(")", "")
-                  .strip()
-              )
-              current_data[clean_r_sid] = f"{clean_r_sid} ({pure_name}) (⚡雷達)"
+            if clean_r_sid not in current_data and clean_r_sid not in deleted:
+              current_data[clean_r_sid] = f"{_formatted(clean_r_sid, sname)} (⚡雷達)"
       except Exception:
         pass
-    
+
     return current_data
 
-def save_stock_dict(data):
-    """當使用者在網頁新增或移除自選股時，自動寫入本地與 Google Sheets 雲端永久保存！"""
+def save_stock_dict(data, deleted_sids=(), added_sids=()):
+    """新增或移除自選股時同步本地與雲端；刪除/新增要明確標示，刪除才不會復活。"""
     try:
         pure_data = {str(k): v for k, v in data.items() if "(⚡雷達)" not in str(v)}
-        with open(DICT_FILE, "w", encoding="utf-8") as f:
-            json.dump(pure_data, f, ensure_ascii=False, indent=4)
-        
         current_db = st.session_state.get('INDUSTRY_DB', load_industry_db())
-        sync_all_to_cloud(current_db, pure_data)
-        return True
+        return sync_all_to_cloud(
+            current_db,
+            pure_data,
+            deleted_watchlist=deleted_sids,
+            added_watchlist=added_sids,
+        )
     except Exception as e:
         print(f"儲存 {DICT_FILE} 失敗: {e}")
         return False
@@ -695,7 +724,7 @@ def auto_update_industry_db(sid):
         }
         
         # 雙向同步至 Google Sheets 與本地 JSON
-        sync_all_to_cloud(db, current_dict)
+        sync_all_to_cloud(db, current_dict, updated_industry=[sid])
         st.session_state['INDUSTRY_DB'] = db
         return True, f"✅ {company_name} 更新並自動同步至雲端成功"
     
@@ -1824,7 +1853,7 @@ with st.sidebar:
                 st.sidebar.error("⚠️ 戰情室至少需保留 1 檔標的，無法全數刪除！")
             else:
                 current_stocks.pop(clean_target_sid, None)
-                save_stock_dict(current_stocks) # 💡 自動同步寫入 watchlist.json 與 Google Sheets
+                save_stock_dict(current_stocks, deleted_sids=[clean_target_sid]) # 💡 同步本地與雲端，刪除以 tombstone 保存
                 
                 # 更新 Session State
                 st.session_state['STOCK_DICT'] = current_stocks
@@ -1887,7 +1916,7 @@ with st.sidebar:
                 current_stocks = load_stock_dict()
                 if clean_new_sid not in current_stocks:
                     current_stocks[clean_new_sid] = formatted_name
-                    save_stock_dict(current_stocks)
+                    save_stock_dict(current_stocks, added_sids=[clean_new_sid])
                     
                     st.session_state['STOCK_DICT'] = current_stocks
                     st.session_state['selected_sid'] = clean_new_sid
