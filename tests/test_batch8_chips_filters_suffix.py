@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.modules.setdefault("yfinance", types.ModuleType("yfinance"))
+sys.modules.setdefault("requests", types.ModuleType("requests"))
 
 import pandas as pd  # noqa: E402
 
