@@ -3,7 +3,7 @@ name: 🐎 黑馬雷達 - 量化勝率回測引擎
 on:
   workflow_dispatch: # 🎯 允許您隨時在網頁上手動點擊執行
   schedule:
-    - cron: '0 2 * * 6' # ⏰ UTC 週六 02:00 = 台灣時間週六早上 10:00
+    - cron: '7 2 * * 6' # ⏰ UTC 週六 02:00 = 台灣時間週六早上 10:00
 
 permissions:
   contents: write
