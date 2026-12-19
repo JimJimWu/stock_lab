@@ -16,8 +16,8 @@
 
 | Workflow | cron (UTC) | 台灣時間 |
 |---|---|---|
-| auto_run | `30 6 * * 1-5` | 週一至週五 14:30（收盤後掃描） |
-| run_backtest | `0 2 * * 6` | 週六 10:00 |
+| auto_run | `37 6 * * 1-5` | 週一至週五 14:37（收盤後掃描） |
+| run_backtest | `7 2 * * 6` | 週六 10:07 |
 | update_tickers | `0 16 * * 5` | 週六 00:00（UTC 週五 16:00） |
 
 ## 這次改了什麼（共通）
@@ -56,8 +56,8 @@ name: 全股市黑馬掃描雷達
 
 on:
   schedule:
-    # UTC 06:30 等於台灣時間 14:30。1-5 代表週一到週五。
-    - cron: '30 6 * * 1-5'
+    # UTC 06:37 等於台灣時間 14:37。1-5 代表週一到週五。
+    - cron: '37 6 * * 1-5'
   workflow_dispatch: # 允許手動隨時在網頁按下 Run workflow 測試
 
 permissions:
@@ -116,7 +116,7 @@ name: 🐎 黑馬雷達 - 量化勝率回測引擎
 on:
   workflow_dispatch: # 🎯 允許您隨時在網頁上手動點擊執行
   schedule:
-    - cron: '0 2 * * 6' # ⏰ UTC 週六 02:00 = 台灣時間週六早上 10:00
+    - cron: '7 2 * * 6' # ⏰ UTC 週六 02:07 = 台灣時間週六早上 10:07
 
 permissions:
   contents: write
