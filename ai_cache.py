@@ -1,0 +1,86 @@
+"""AI 報告省 token：輸入指紋與重用判定（純函式，可獨立測試）。
+
+原則：只有按按鈕才呼叫 AI（app.py 既有行為）；同一檔、同一天、
+關鍵輸入沒實質變化時直接重用已存報告，不再呼叫 Gemini。
+指紋對價格/指標先粗化（價格取整、比率取 1 位小數），盤中微小跳動
+不會讓快取失效；日期不同或關鍵值明顯改變才重新生成。
+"""
+import hashlib
+import json
+
+
+def _coarsen(value):
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        # 大數（價格/均線）取整；小數（比率/乖離）取 1 位
+        return round(float(value)) if abs(value) >= 20 else round(float(value), 1)
+    return str(value).strip()
+
+
+def report_fingerprint(stock, date_str, inputs):
+    payload = {"stock": str(stock), "date": str(date_str),
+               "inputs": {k: _coarsen(v) for k, v in sorted(inputs.items())}}
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def should_reuse(existing_entry, fingerprint):
+    """已存報告存在且指紋相同 → 重用，不呼叫 AI。舊報告無指紋視為不可重用。"""
+    if not existing_entry or not fingerprint:
+        return False
+    return existing_entry.get("fingerprint") == fingerprint and bool(
+        str(existing_entry.get("content", "")).strip())
+
+
+def encyclopedia_fresh(entry, today_str):
+    """百科今天已更新過 → 不重跑（產業百科一天內不會實質改變）。"""
+    return bool(entry) and str(entry.get("last_updated", ""))[:10] == str(today_str)[:10]
+
+
+def encyclopedia_guard(entry, today_str, force=False, min_days=20):
+    """百科低頻更新守門：距上次更新 < min_days 天且未強制 → 不允許重跑 AI。
+
+    回傳 (allowed, days_old, message)。無紀錄/日期無法解析 → 允許（首次建檔）。
+    產業百科（價值鏈/競爭對手等）變化慢，20 天更新一次即可，省 token。
+    """
+    import datetime as _dt
+    if not entry:
+        return True, None, "尚無百科，可建檔"
+    try:
+        last = _dt.date.fromisoformat(str(entry.get("last_updated", ""))[:10])
+        today = _dt.date.fromisoformat(str(today_str)[:10])
+    except Exception:
+        return True, None, "更新日期不明，可更新"
+    days = (today - last).days
+    if days >= min_days:
+        return True, days, f"距上次更新 {days} 天，可更新"
+    if force:
+        return True, days, f"距上次更新僅 {days} 天，已強制更新"
+    return False, days, (f"距上次更新僅 {days} 天（建議 {min_days} 天以上再更新，"
+                          "產業資訊變化慢）；如確定要更新請勾選強制更新")
+
+
+def rule_template_report(stock, price, diff_pct, ma20, bias20, rsi, vol_ratio,
+                         support, rr, flow_text, gm_text):
+    """規則模板戰略報告（不用 AI、不吃 token）：依乖離/RSI/量比/盈虧比給結論。"""
+    try:
+        bias = float(bias20); r = float(rsi); vr = float(vol_ratio); ratio = float(rr)
+    except Exception:
+        bias, r, vr, ratio = 0.0, 50.0, 1.0, 0.0
+    if bias >= 10 or r >= 75:
+        stance = "觀望勿追（乖離/RSI 過熱）"
+    elif bias <= -5 and r <= 40:
+        stance = "拉回分批佈局（低檔區，仍須守停損）"
+    elif bias > 0 and vr >= 1.15 and ratio >= 1.5:
+        stance = "積極買進（站上月線、帶量、盈虧比佳）"
+    elif bias < 0:
+        stance = "觀望（月線之下，等站回再說）"
+    else:
+        stance = "拉回分批佈局（中性偏多，不追高）"
+    stop = round(float(support) * 0.97, 2) if support else "—"
+    return (f"【規則模板報告・不用 AI】{stock} 現價 {price}（{diff_pct}%）\n"
+            f"1. 多空位階：{stance}\n"
+            f"2. 依據：月線 {ma20}、乖離 {bias20}%、RSI {rsi}、量比 {vol_ratio}x、"
+            f"量能流向 {flow_text}、毛利 {gm_text}\n"
+            f"3. 紀律：支撐 {support}、盈虧比 1:{rr}、停損參考 {stop}（支撐下 3%）")

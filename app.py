@@ -77,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation", "finmind_data"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation", "finmind_data", "ai_cache"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -115,7 +115,8 @@ from backtest_core import (
     summarize_win_rates,
 )
 from validation import walk_forward_validation
-from finmind_data import fetch_institutional
+from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
+from ai_cache import encyclopedia_fresh, encyclopedia_guard, report_fingerprint, rule_template_report, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -166,6 +167,17 @@ def get_finmind_institutional(clean_sid):
         lambda: fetch_institutional(clean_sid, token=FINMIND_TOKEN,
                                     today=today_tw()),
         success_ttl=3600, failure_ttl=60,
+        is_success=lambda v: bool(v and v.get("ok")),
+    )
+
+
+def get_finmind_month_revenue(clean_sid):
+    """月營收唯讀顯示：以日期為快取鍵、成功快取 6 小時（每日自動更新）。"""
+    return _FINMIND_CACHE.get_or_fetch(
+        ("finmind_revenue", clean_sid, today_tw().isoformat()),
+        lambda: fetch_month_revenue(clean_sid, token=FINMIND_TOKEN,
+                                    today=today_tw()),
+        success_ttl=6 * 3600, failure_ttl=60,
         is_success=lambda v: bool(v and v.get("ok")),
     )
 
@@ -477,26 +489,16 @@ def generate_ai_insights(company_name, summary):
     """
     source_url = f"https://www.google.com/search?q=台股+{ticker}+{pure_name}+產業分析"
 
-    try:
-        available_models = [
-            m.name.replace("models/", "") 
-            for m in genai.list_models() 
-            if 'generateContent' in m.supported_generation_methods
-        ]
-    except Exception:
-        available_models = ['gemini-2.5-flash']
-
-    priorities = ['gemini-2.5-flash', 'gemini-1.5-pro', 'gemini-pro']
-    run_list = [m for m in priorities if m in available_models]
-    if not run_list:
-        run_list = available_models[:3]
+    # 省額度：先直接試 flash，不每次 list_models（多一次 API 呼叫）；
+    # 只有模型不存在（404）才列清單找替代。
+    run_list = ['gemini-2.5-flash']
 
     last_err = ""
     for model_name in run_list:
         try:
             model = genai.GenerativeModel(
                 model_name=model_name,
-                generation_config={"response_mime_type": "application/json"}
+                generation_config={"response_mime_type": "application/json", "max_output_tokens": 800, "temperature": 0.2}
             )
             response = model.generate_content(prompt)
             text = response.text.strip()
@@ -508,6 +510,13 @@ def generate_ai_insights(company_name, summary):
             last_err = str(e)
             if "429" in last_err or "quota" in last_err.lower():
                 continue
+            if ("404" in last_err or "not found" in last_err.lower()) and len(run_list) == 1:
+                try:
+                    run_list += [m.name.replace("models/", "") for m in genai.list_models()
+                                 if 'generateContent' in m.supported_generation_methods][:2]
+                    continue
+                except Exception:
+                    pass
             break
 
     return {
@@ -664,6 +673,9 @@ INDUSTRY_DB = st.session_state['INDUSTRY_DB']
 def auto_update_industry_db(sid):
     sid = str(sid).strip()
     _, db = load_cloud_master_data()
+    # 省 token：今天已更新過的百科直接重用，不再呼叫 AI
+    if encyclopedia_fresh(db.get(sid), today_tw().isoformat()):
+        return True, "今日已更新，未消耗 AI 額度"
     
     current_dict = st.session_state.get('STOCK_DICT', STOCK_DICT)
     company_name = current_dict.get(sid, f"台股代號 {sid}")
@@ -2069,10 +2081,10 @@ if stock_info:
     try:
         last_updated_date = datetime.date.fromisoformat(last_updated_str)
         days_old = (today_tw() - last_updated_date).days
-        if days_old > 7:
-            st.sidebar.warning(f"⚠️ 資料已過期 {days_old} 天，建議點擊下方按鈕更新")
+        if days_old >= 20:
+            st.sidebar.warning(f"⚠️ 百科已 {days_old} 天未更新（建議 20 天更新一次），可點擊下方按鈕更新")
         else:
-            st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}")
+            st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}（{days_old} 天前，20 天內不建議重跑 AI）")
     except Exception:
         st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}")
         
@@ -2084,7 +2096,12 @@ if stock_info:
     )
     st.sidebar.markdown(html_btn, unsafe_allow_html=True)
 
+    _force_enc = st.sidebar.checkbox("強制更新百科（20 天內仍要重跑 AI）", key=f"force_enc_{target_sid_str}")
     if st.sidebar.button("🔄 更新這檔百科", key=f"re_up_{target_sid_str}", use_container_width=True):
+        _allowed, _days, _gmsg = encyclopedia_guard(stock_info, today_tw().isoformat(), force=_force_enc)
+        if not _allowed:
+            st.sidebar.warning(f"🛡️ {_gmsg}")
+            st.stop()
         with st.sidebar.status(f"🚀 正在重塑 {target_sid_str} 產業百科...", expanded=True) as status:
             prog_bar = st.progress(0, text="準備發動 AI 引擎...")
             prog_bar.progress(30, text="🌐 正在連網搜尋最新產業動態...")
@@ -2773,6 +2790,30 @@ if df is not None and not df.empty:
     else:
         st.caption(f"🏦 三大法人買賣超（FinMind）：暫時取不到（{_fm.get('error', '未知原因')}），不影響其他功能。")
 
+    # 🗓️ 每日自動資訊卡（不用 AI、不吃 token，唯讀不進評分）
+    _rev = get_finmind_month_revenue(clean_sid)
+    _lines = [f"💹 價格變化： {round(current_price, 2)}（{diff:+.2f} / {diff_pct:+.2f}%）"]
+    if _fm.get("ok"):
+        _lines.append(f"🏦 三大法人（{_s['date']}）：合計 {_s['total_lots']:+,.0f} 張"
+                      f"（外資 {_s['foreign_lots']:+,.0f}／投信 {_s['trust_lots']:+,.0f}／自營 {_s['dealer_lots']:+,.0f}）")
+    if _rev.get("ok"):
+        _r = _rev["summary"]
+        _mom = f"{_r['mom_pct']:+.1f}%" if _r["mom_pct"] is not None else "—"
+        _yoy = f"{_r['yoy_pct']:+.1f}%" if _r["yoy_pct"] is not None else "—"
+        _lines.append(f"🧾 月營收 {_r['year']}/{_r['month']:02d}：{_r['revenue'] / 1e8:,.1f} 億元"
+                      f"（月增 {_mom}／年增 {_yoy}）")
+    else:
+        _lines.append(f"🧾 月營收：暫時取不到（{_rev.get('error', '未知原因')}）")
+    _lines.append("💡 每天開頁自動更新，不用按 AI、不吃 token；想看新聞點下方連結。")
+    custom_diagnostic_card(
+        f"🗓️ 每日自動資訊（{today_tw().isoformat()}，唯讀參考、不進評分）",
+        "\n".join(_lines),
+        "success" if diff >= 0 else "warning",
+    )
+    _link_cols = st.columns(4)
+    for _col, (_label, _url) in zip(_link_cols, build_search_links(clean_sid, display_name)):
+        _col.link_button(_label, _url, use_container_width=True)
+
     # 風報比與 3-3-4 建倉試算
     st.divider()
     st.subheader("🎯 實戰買進決策與風報比試算")
@@ -3027,12 +3068,23 @@ if df is not None and not df.empty:
     _ai_archive = st.session_state.get("ai_reports_archive", {})
     _ai_cur = _ai_archive.get(display_name)
     _ai_summary = f"本檔報告 {_ai_cur['timestamp'][:10]}" if _ai_cur else "本檔尚無報告"
-    with st.expander(f"🧠 AI 戰略官決策（{_ai_summary}・已儲存 {len(_ai_archive)} 檔，點擊展開）", expanded=False):
+    with st.expander(f"🧠 戰略報告（規則模板免費・AI 可選・{_ai_summary}，點擊展開）", expanded=False):
+        st.info(rule_template_report(display_name, current_price, diff_pct, ma20_val, bias_20, rsi_val, round(vol_ratio, 2), weighted_support, rr_ratio, f"{chip_results['net_buy_5d']} ({chip_results['inst_status']})", fin_trend['status_tag']))
         # 2. 觸發生成新報告按鈕
-        if st.button("🧠 召喚黑馬 AI 戰略官：產出今日買賣決策報告 (消耗 1 次額度)", use_container_width=True):
-            with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
+        if st.button("🧠 （可選）召喚 AI 戰略官加強版報告 (消耗 1 次額度)", use_container_width=True):
+            _fp = report_fingerprint(display_name, today_tw().isoformat(), {
+                "price": current_price, "ma20": ma20_val, "bias20": bias_20,
+                "rsi": rsi_val, "vol_ratio": round(vol_ratio, 2),
+                "support": weighted_support, "rr": rr_ratio,
+                "flow": chip_results['net_buy_5d'], "gm": fin_trend['latest_gm']})
+            if should_reuse(st.session_state["ai_reports_archive"].get(display_name), _fp):
+                st.toast("♻️ 輸入未實質變化，重用今日報告，未消耗額度")
+            else:
+              with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
                 try:
-                    ai_model = genai.GenerativeModel("gemini-2.5-flash")
+                    ai_model = genai.GenerativeModel(
+                        "gemini-2.5-flash",
+                        generation_config={"max_output_tokens": 500, "temperature": 0.2})
                     inst_hold_val = a_data.get('法人持股', 0) if a_data else 0
                     ann_gm_text = " ➔ ".join([f"{k[-2:]}年:{v}%" for k, v in fin_trend["annual_gm_dict"].items()]) if fin_trend["annual_gm_dict"] else f"最新: {fin_trend['latest_gm']}"
                 
@@ -3059,7 +3111,7 @@ if df is not None and not df.empty:
                         "stock": display_name,
                         "price": current_price,
                         "timestamp": tw_time,
-                        "content": ai_resp.text
+                        "content": ai_resp.text, "fingerprint": _fp
                     }
                     st.session_state["ai_reports_archive"][display_name] = report_entry
                 

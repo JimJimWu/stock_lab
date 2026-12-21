@@ -12,7 +12,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.modules.setdefault("requests", types.ModuleType("requests"))
 
-from finmind_data import fetch_institutional, summarize_institutional  # noqa: E402
+from finmind_data import (build_search_links, fetch_institutional,
+                          fetch_month_revenue, summarize_institutional,
+                          summarize_month_revenue)  # noqa: E402
 
 
 def _row(date, name, buy, sell):
@@ -105,6 +107,38 @@ class TestFetch(unittest.TestCase):
             "2330", getter=lambda *a, **k: _Resp(200, {"status": 200, "data": []}))
         self.assertFalse(empty["ok"])
         self.assertFalse(fetch_institutional("", getter=boom)["ok"])
+
+
+
+REV = [
+    {"revenue_year": 2025, "revenue_month": 11, "revenue": 1000, "create_time": "2025-12-10"},
+    {"revenue_year": 2026, "revenue_month": 10, "revenue": 1200, "create_time": "2026-11-10"},
+    {"revenue_year": 2026, "revenue_month": 11, "revenue": 1320, "create_time": "2026-12-10"},
+    {"bad": 1},
+]
+
+
+class TestMonthRevenue(unittest.TestCase):
+    def test_mom_yoy(self):
+        s = summarize_month_revenue(REV)
+        self.assertEqual((s["year"], s["month"]), (2026, 11))
+        self.assertAlmostEqual(s["mom_pct"], 10.0)
+        self.assertAlmostEqual(s["yoy_pct"], 32.0)
+        self.assertIsNone(summarize_month_revenue([]))
+
+    def test_fetch_and_links(self):
+        seen = {}
+        def getter(url, headers, params, timeout):
+            seen.update(params=params)
+            return _Resp(200, {"status": 200, "data": REV})
+        r = fetch_month_revenue("2330.TW", today=datetime.date(2026, 12, 21), getter=getter)
+        self.assertTrue(r["ok"])
+        self.assertEqual(seen["params"]["dataset"], "TaiwanStockMonthRevenue")
+        self.assertFalse(fetch_month_revenue("2330", getter=lambda *a, **k: _Resp(429, {}))["ok"])
+        links = build_search_links("2330", "台積電")
+        self.assertEqual(len(links), 4)
+        self.assertTrue(all(u.startswith("https://") for _, u in links))
+        self.assertIn("2330", links[2][1])
 
 
 if __name__ == "__main__":
