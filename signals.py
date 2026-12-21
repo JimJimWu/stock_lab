@@ -216,6 +216,21 @@ def select_top_buy_candidates(candidates, limit=5, min_score=25.0):
     return [c for c in buys if c.get("score", 0) >= min_score][:limit]
 
 
+def is_vip_push_signal(candidate):
+    """自選股 VIP 推播資格訊號：金星／潛龍／底背離，陷阱不走此通道。"""
+    if is_trap_candidate(candidate) or not candidate.get("is_vip"):
+        return False
+    msg = str(candidate.get("status_msg", ""))
+    return bool(candidate.get("has_star")) or "潛龍" in msg or "底背離" in msg
+
+
+def select_vip_push_candidates(candidates, limit=3):
+    """自選股 VIP 只推分數前 3 名，避免一次通知太多；紀錄不受影響。"""
+    vip = [c for c in candidates if is_vip_push_signal(c)]
+    vip.sort(key=lambda x: x.get("score", 0), reverse=True)
+    return vip[:limit]
+
+
 # ---------------------------------------------------------------------------
 # ⭐ 多指標共振金星：live（app/auto）與回測共用同一份定義（修 P1-9）。
 # 嚴格零未來函數：near 只看當日與前一日金叉，禁止 shift(-1)；

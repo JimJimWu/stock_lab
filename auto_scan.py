@@ -18,6 +18,7 @@ from signals import (
     flow_score,
     granville_annotation,
     select_top_buy_candidates,
+    select_vip_push_candidates,
     split_candidates,
     volume_flow,
 )
@@ -641,7 +642,7 @@ def run_all_scan():
       with open(wl_path, "r", encoding="utf-8") as f:
         wl_data = json.load(f)
         vip_watchlist_set = {str(k).split(".")[0].strip() for k in wl_data.keys()}
-      print(f"🌟 已載入 VIP 核心自選股共 {len(vip_watchlist_set)} 檔，開啟金星保送推播通道！")
+      print(f"🌟 已載入 VIP 核心自選股共 {len(vip_watchlist_set)} 檔，VIP 推播只取分數前 3 名！")
     except Exception:
       pass
 
@@ -688,6 +689,7 @@ def run_all_scan():
   # P1-6：陷阱不參與 Top5 買訊競爭，另走警示推播
   buy_candidates, trap_candidates = split_candidates(daily_candidates)
   top_buy_sids = {id(c) for c in select_top_buy_candidates(daily_candidates)}
+  vip_top3_sids = {id(c) for c in select_vip_push_candidates(daily_candidates, limit=3)}
   ordered_candidates = buy_candidates + trap_candidates
 
   tracker = load_tracker()
@@ -707,15 +709,8 @@ def run_all_scan():
     # 2. 推播資格：買訊 Top5 / VIP 保送 / 陷阱獨立警示
     is_top5_qualified = id(stock) in top_buy_sids
     is_trap_alert = stock.get("is_trap", False)
-    is_vip_star_or_bottom = (
-        not is_trap_alert
-        and stock.get("is_vip", False)
-        and (
-            stock.get("has_star", False)
-            or "潛龍" in signal_type
-            or "底背離" in signal_type
-        )
-    )
+    # 自選股 VIP 只推分數前 3 名（紀錄仍全部保留，陷阱警示另走獨立通道）
+    is_vip_star_or_bottom = id(stock) in vip_top3_sids
     qualifies = is_top5_qualified or is_vip_star_or_bottom or is_trap_alert
 
     already_pushed = (
@@ -730,7 +725,7 @@ def run_all_scan():
         pushed_this_run[ticker] = signal_type
       # 失敗不記 tracker，下輪掃描會重試（修 P1-14/P1-15）
       time.sleep(1)
-    elif prev_signals.get(ticker) == signal_type and not already_pushed:
+    elif prev_signals.get(ticker) == signal_type and not already_pushed and not stock.get("is_vip", False):
       # 3. 跨日連續通報：只給未達主推播資格者，避免同股同日兩則（P1-14）
       if is_trap_alert:
         notice = f"💀 **【連續出貨警示】** {stock['sname']} 連續多日維持 {signal_type}，請留意風險！"
