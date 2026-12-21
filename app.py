@@ -3100,7 +3100,7 @@ if df is not None and not df.empty:
         archive_dict = st.session_state.get("ai_reports_archive", {})
         if archive_dict:
             st.markdown(f"**📚 歷史 AI 決策檔案庫（目前已儲存 {len(archive_dict)} 檔標的報告）**")
-        if True:
+        if archive_dict:
                 all_reports_txt = "【🐎 黑馬雷達 AI 戰略官 - 歷史決策總覽】\n\n"
             
                 # 依時間由新到舊排序顯示
