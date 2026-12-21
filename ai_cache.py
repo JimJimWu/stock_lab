@@ -38,11 +38,11 @@ def encyclopedia_fresh(entry, today_str):
     return bool(entry) and str(entry.get("last_updated", ""))[:10] == str(today_str)[:10]
 
 
-def encyclopedia_guard(entry, today_str, force=False, min_days=30):
+def encyclopedia_guard(entry, today_str, force=False, min_days=20):
     """百科低頻更新守門：距上次更新 < min_days 天且未強制 → 不允許重跑 AI。
 
     回傳 (allowed, days_old, message)。無紀錄/日期無法解析 → 允許（首次建檔）。
-    產業百科（價值鏈/競爭對手等）變化慢，30 天更新一次即可，省 token。
+    產業百科（價值鏈/競爭對手等）變化慢，20 天更新一次即可，省 token。
     """
     import datetime as _dt
     if not entry:

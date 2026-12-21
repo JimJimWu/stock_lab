@@ -50,6 +50,8 @@ class TestGuardAndTemplate(unittest.TestCase):
         from ai_cache import encyclopedia_guard
         self.assertTrue(encyclopedia_guard({"last_updated": "2026-12-10"}, "2026-12-21", force=True)[0])
         self.assertTrue(encyclopedia_guard({"last_updated": "2026-11-01"}, "2026-12-21")[0])
+        self.assertTrue(encyclopedia_guard({"last_updated": "2026-12-01"}, "2026-12-21")[0])  # 滿20天允許
+        self.assertFalse(encyclopedia_guard({"last_updated": "2026-12-02"}, "2026-12-21")[0])  # 19天擋下
         self.assertTrue(encyclopedia_guard(None, "2026-12-21")[0])
     def test_template_no_ai(self):
         from ai_cache import rule_template_report

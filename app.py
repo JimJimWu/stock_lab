@@ -2081,10 +2081,10 @@ if stock_info:
     try:
         last_updated_date = datetime.date.fromisoformat(last_updated_str)
         days_old = (today_tw() - last_updated_date).days
-        if days_old >= 30:
-            st.sidebar.warning(f"⚠️ 百科已 {days_old} 天未更新（建議 30 天更新一次），可點擊下方按鈕更新")
+        if days_old >= 20:
+            st.sidebar.warning(f"⚠️ 百科已 {days_old} 天未更新（建議 20 天更新一次），可點擊下方按鈕更新")
         else:
-            st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}（{days_old} 天前，30 天內不建議重跑 AI）")
+            st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}（{days_old} 天前，20 天內不建議重跑 AI）")
     except Exception:
         st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}")
         
@@ -2096,7 +2096,7 @@ if stock_info:
     )
     st.sidebar.markdown(html_btn, unsafe_allow_html=True)
 
-    _force_enc = st.sidebar.checkbox("強制更新百科（30 天內仍要重跑 AI）", key=f"force_enc_{target_sid_str}")
+    _force_enc = st.sidebar.checkbox("強制更新百科（20 天內仍要重跑 AI）", key=f"force_enc_{target_sid_str}")
     if st.sidebar.button("🔄 更新這檔百科", key=f"re_up_{target_sid_str}", use_container_width=True):
         _allowed, _days, _gmsg = encyclopedia_guard(stock_info, today_tw().isoformat(), force=_force_enc)
         if not _allowed:
