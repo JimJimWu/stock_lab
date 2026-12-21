@@ -686,7 +686,7 @@ def run_all_scan():
     except Exception as e:
       print(f"寫入 radar_elite.json 失敗: {type(e).__name__}")
 
-  # P1-6：陷阱不參與 Top5 買訊競爭，另走警示推播
+  # P1-6：陷阱不參與 Top3 買訊競爭，另走警示推播
   buy_candidates, trap_candidates = split_candidates(daily_candidates)
   top_buy_sids = {id(c) for c in select_top_buy_candidates(daily_candidates)}
   vip_top3_sids = {id(c) for c in select_vip_push_candidates(daily_candidates, limit=3)}
@@ -706,12 +706,12 @@ def run_all_scan():
         stock["sid"], stock["sname"], stock["current_price"], stock["embed"]
     )
 
-    # 2. 推播資格：買訊 Top5 / VIP 保送 / 陷阱獨立警示
-    is_top5_qualified = id(stock) in top_buy_sids
+    # 2. 推播資格：買訊 Top3 / VIP 保送 / 陷阱獨立警示
+    is_top3_qualified = id(stock) in top_buy_sids
     is_trap_alert = stock.get("is_trap", False)
     # 自選股 VIP 只推分數前 3 名（紀錄仍全部保留，陷阱警示另走獨立通道）
     is_vip_star_or_bottom = id(stock) in vip_top3_sids
-    qualifies = is_top5_qualified or is_vip_star_or_bottom or is_trap_alert
+    qualifies = is_top3_qualified or is_vip_star_or_bottom or is_trap_alert
 
     already_pushed = (
         pushed_today.get(ticker) == signal_type

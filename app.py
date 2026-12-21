@@ -3225,7 +3225,7 @@ if df is not None and not df.empty:
                     time.sleep(0.2)
                 
                 if daily_candidates:
-                    # P1-6：陷阱不佔 Top5 買訊名額，另走警示推播
+                    # P1-6：陷阱不佔 Top3 買訊名額，另走警示推播
                     buy_candidates, trap_candidates = split_candidates(daily_candidates)
                     daily_candidates = buy_candidates + trap_candidates
 

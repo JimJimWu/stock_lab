@@ -119,7 +119,7 @@ class TestPriorityAndSecondary(unittest.TestCase):
         self.assertIn("區間溫和", d["status_msg"])
 
 
-class TestTrapNotInTop5(unittest.TestCase):
+class TestTrapNotInTop3(unittest.TestCase):
     def _cands(self):
         cands = [{"sid": f"B{i}", "score": 90 - i, "is_trap": False,
                   "status_msg": "🚨【強勢突破】"} for i in range(6)]
@@ -127,9 +127,9 @@ class TestTrapNotInTop5(unittest.TestCase):
                       "status_msg": "💀【出貨陷阱】"})
         return cands
 
-    def test_trap_excluded_from_top5(self):
+    def test_trap_excluded_from_top3(self):
         top = select_top_buy_candidates(self._cands())
-        self.assertEqual(len(top), 5)
+        self.assertEqual(len(top), 3)
         self.assertNotIn("TRAP", [c["sid"] for c in top])
 
     def test_split_separates_traps(self):
