@@ -116,7 +116,7 @@ from backtest_core import (
 )
 from validation import walk_forward_validation
 from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
-from ai_cache import encyclopedia_fresh, report_fingerprint, should_reuse
+from ai_cache import encyclopedia_fresh, encyclopedia_guard, report_fingerprint, rule_template_report, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -2081,10 +2081,10 @@ if stock_info:
     try:
         last_updated_date = datetime.date.fromisoformat(last_updated_str)
         days_old = (today_tw() - last_updated_date).days
-        if days_old > 7:
-            st.sidebar.warning(f"⚠️ 資料已過期 {days_old} 天，建議點擊下方按鈕更新")
+        if days_old >= 20:
+            st.sidebar.warning(f"⚠️ 百科已 {days_old} 天未更新（建議 20 天更新一次），可點擊下方按鈕更新")
         else:
-            st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}")
+            st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}（{days_old} 天前，20 天內不建議重跑 AI）")
     except Exception:
         st.sidebar.caption(f"✨ 百科更新時間：{last_updated_str}")
         
@@ -2096,7 +2096,12 @@ if stock_info:
     )
     st.sidebar.markdown(html_btn, unsafe_allow_html=True)
 
+    _force_enc = st.sidebar.checkbox("強制更新百科（20 天內仍要重跑 AI）", key=f"force_enc_{target_sid_str}")
     if st.sidebar.button("🔄 更新這檔百科", key=f"re_up_{target_sid_str}", use_container_width=True):
+        _allowed, _days, _gmsg = encyclopedia_guard(stock_info, today_tw().isoformat(), force=_force_enc)
+        if not _allowed:
+            st.sidebar.warning(f"🛡️ {_gmsg}")
+            st.stop()
         with st.sidebar.status(f"🚀 正在重塑 {target_sid_str} 產業百科...", expanded=True) as status:
             prog_bar = st.progress(0, text="準備發動 AI 引擎...")
             prog_bar.progress(30, text="🌐 正在連網搜尋最新產業動態...")
@@ -3063,9 +3068,10 @@ if df is not None and not df.empty:
     _ai_archive = st.session_state.get("ai_reports_archive", {})
     _ai_cur = _ai_archive.get(display_name)
     _ai_summary = f"本檔報告 {_ai_cur['timestamp'][:10]}" if _ai_cur else "本檔尚無報告"
-    with st.expander(f"🧠 AI 戰略官決策（{_ai_summary}・已儲存 {len(_ai_archive)} 檔，點擊展開）", expanded=False):
+    with st.expander(f"🧠 戰略報告（規則模板免費・AI 可選・{_ai_summary}，點擊展開）", expanded=False):
+        st.info(rule_template_report(display_name, current_price, diff_pct, ma20_val, bias_20, rsi_val, round(vol_ratio, 2), weighted_support, rr_ratio, f"{chip_results['net_buy_5d']} ({chip_results['inst_status']})", fin_trend['status_tag']))
         # 2. 觸發生成新報告按鈕
-        if st.button("🧠 召喚黑馬 AI 戰略官：產出今日買賣決策報告 (消耗 1 次額度)", use_container_width=True):
+        if st.button("🧠 （可選）召喚 AI 戰略官加強版報告 (消耗 1 次額度)", use_container_width=True):
             _fp = report_fingerprint(display_name, today_tw().isoformat(), {
                 "price": current_price, "ma20": ma20_val, "bias20": bias_20,
                 "rsi": rsi_val, "vol_ratio": round(vol_ratio, 2),
