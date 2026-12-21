@@ -77,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation", "finmind_data"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -115,6 +115,7 @@ from backtest_core import (
     summarize_win_rates,
 )
 from validation import walk_forward_validation
+from finmind_data import fetch_institutional
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -142,6 +143,31 @@ except Exception:
     DEFAULT_DISCORD_WEBHOOK = ""
 if not DEFAULT_DISCORD_WEBHOOK:
     DEFAULT_DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK") or ""
+
+# FinMind token 可選（唯讀顯示三大法人）：Secrets 優先、環境變數 fallback；
+# 沒設定也能用（未註冊約 300 次/小時，註冊 token 約 600 次/小時）
+try:
+    FINMIND_TOKEN = st.secrets.get("FINMIND_TOKEN", "") or ""
+except Exception:
+    FINMIND_TOKEN = ""
+if not FINMIND_TOKEN:
+    FINMIND_TOKEN = os.environ.get("FINMIND_TOKEN") or ""
+_FINMIND_CACHE = TTLCache()
+
+
+def get_finmind_institutional(clean_sid):
+    """三大法人買賣超唯讀顯示（FinMind）：成功快取 1 小時、失敗 60 秒。
+
+    不進評分/掃描/推播/紀錄，不改變 V46 訊號定義。資料平日約 20:00
+    更新，盤中看到的多為前一交易日，卡片會標資料日期。
+    """
+    return _FINMIND_CACHE.get_or_fetch(
+        ("finmind", clean_sid, today_tw().isoformat()),
+        lambda: fetch_institutional(clean_sid, token=FINMIND_TOKEN,
+                                    today=today_tw()),
+        success_ttl=3600, failure_ttl=60,
+        is_success=lambda v: bool(v and v.get("ok")),
+    )
 
 # --- 2. 全域時間與看盤時段判定（台灣時間，修 P0-3） ---
 now = now_tw()
@@ -2714,6 +2740,23 @@ if df is not None and not df.empty:
                         st.caption("📆 最近四季【單季】毛利率波動 (%)")
                         if fin_trend["quarterly_gm_dict"]:
                             st.line_chart(pd.Series(fin_trend["quarterly_gm_dict"], name="單季毛利率(%)"))
+
+    # 三大法人買賣超（FinMind 真實資料，唯讀顯示、不進評分）
+    _fm = get_finmind_institutional(clean_sid)
+    if _fm.get("ok"):
+        _s = _fm["summary"]
+        custom_diagnostic_card(
+            f"🏦 三大法人買賣超（FinMind・{_s['date']}，唯讀參考、不進評分）",
+            f"🌍 外資（含外資自營）： {_s['foreign_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['foreign_5d_lots']:+,.0f} 張）\n"
+            f"🏛️ 投信： {_s['trust_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['trust_5d_lots']:+,.0f} 張）\n"
+            f"🏢 自營商（自行＋避險）： {_s['dealer_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['dealer_5d_lots']:+,.0f} 張）\n"
+            f"🧮 三大法人合計： {_s['total_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['total_5d_lots']:+,.0f} 張）\n"
+            "💡 白話看：正數＝買超（買比賣多）、負數＝賣超。資料平日約 20:00 更新，"
+            "盤中看到的多為前一交易日；此卡僅供對照量能流向，不影響訊號與評分。",
+            "success" if _s["total_lots"] >= 0 else "warning",
+        )
+    else:
+        st.caption(f"🏦 三大法人買賣超（FinMind）：暫時取不到（{_fm.get('error', '未知原因')}），不影響其他功能。")
 
     # 風報比與 3-3-4 建倉試算
     st.divider()

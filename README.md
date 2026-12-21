@@ -33,6 +33,7 @@
 | `perf_cache.py` | 手動 TTL 快取（成功長快取、失敗短快取） |
 | `ticker_map.py` | 上市 `.TW`／上櫃 `.TWO` 後綴依官方名單對照 |
 | `version.py` | 版本號單一來源（`APP_VERSION`，目前 V46） |
+| `finmind_data.py` | FinMind 三大法人買賣超（儀表板唯讀顯示，不進評分/掃描；token 可選，Secrets/環境變數 `FINMIND_TOKEN`） |
 
 ### 資料檔
 
