@@ -14,6 +14,7 @@ Token 可選：未註冊約 300 次/小時、註冊 token 約 600 次/小時。
 避免外部 API 故障拖垮儀表板。
 """
 import datetime
+from urllib.parse import quote
 
 import requests
 
@@ -109,3 +110,80 @@ def fetch_institutional(stock_id, *, token="", today=None, lookback_days=21,
     if summary is None:
         return {"ok": False, "error": "FinMind 尚無此股三大法人資料", "summary": None}
     return {"ok": True, "error": "", "summary": summary}
+
+
+REVENUE_DATASET = "TaiwanStockMonthRevenue"
+
+
+def _clean_id(stock_id):
+    stock_id = str(stock_id or "").strip().upper()
+    for suffix in (".TW", ".TWO"):
+        if stock_id.endswith(suffix):
+            return stock_id[: -len(suffix)]
+    return stock_id
+
+
+def summarize_month_revenue(rows):
+    """最新月營收 + MoM/YoY（%）；無有效資料回 None。金額單位：元。"""
+    valid = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        try:
+            y, m, rev = int(r["revenue_year"]), int(r["revenue_month"]), float(r["revenue"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        valid.append((y, m, rev, str(r.get("create_time") or "")))
+    if not valid:
+        return None
+    valid.sort()
+    y, m, rev, created = valid[-1]
+    by_ym = {(yy, mm): rr for yy, mm, rr, _ in valid}
+    prev_m = (y - 1, 12) if m == 1 else (y, m - 1)
+    mom = (rev / by_ym[prev_m] - 1) * 100 if by_ym.get(prev_m) else None
+    yoy = (rev / by_ym[(y - 1, m)] - 1) * 100 if by_ym.get((y - 1, m)) else None
+    return {"year": y, "month": m, "revenue": rev, "mom_pct": mom,
+            "yoy_pct": yoy, "create_time": created}
+
+
+def fetch_month_revenue(stock_id, *, token="", today=None, timeout=10, getter=None):
+    """抓近 400 天月營收（算 YoY 需去年同月）；失敗回 ok=False 不拋錯。"""
+    stock_id = _clean_id(stock_id)
+    if not stock_id:
+        return {"ok": False, "error": "無股票代碼", "summary": None}
+    end = today or datetime.date.today()
+    params = {"dataset": REVENUE_DATASET, "data_id": stock_id,
+              "start_date": (end - datetime.timedelta(days=400)).isoformat(),
+              "end_date": end.isoformat()}
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    get = getter or requests.get
+    try:
+        resp = get(FINMIND_API_URL, headers=headers, params=params, timeout=timeout)
+    except Exception:
+        return {"ok": False, "error": "FinMind 連線失敗", "summary": None}
+    status = getattr(resp, "status_code", None)
+    if status != 200:
+        hint = "（可能已達 API 額度上限）" if status in (402, 429) else ""
+        return {"ok": False, "error": f"FinMind 回應異常 HTTP {status}{hint}", "summary": None}
+    try:
+        payload = resp.json()
+    except Exception:
+        return {"ok": False, "error": "FinMind 回應無法解析", "summary": None}
+    summary = summarize_month_revenue(payload.get("data") if isinstance(payload, dict) else None)
+    if summary is None:
+        return {"ok": False, "error": "FinMind 尚無此股月營收資料", "summary": None}
+    return {"ok": True, "error": "", "summary": summary}
+
+
+def build_search_links(stock_id, name=""):
+    """每日資訊卡搜尋連結（不用 AI）：Google 新聞/搜尋、Goodinfo、Yahoo。"""
+    sid = _clean_id(stock_id)
+    label = f"{sid} {name}".strip()
+    q = quote(f"台股 {label} 新聞")
+    q2 = quote(f"台股 {label} 營收 法人")
+    return [
+        ("📰 Google 新聞", f"https://news.google.com/search?q={q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"),
+        ("🔍 Google 搜尋", f"https://www.google.com/search?q={q2}"),
+        ("🏦 Goodinfo 法人", f"https://goodinfo.tw/tw/ShowBuySaleChart.asp?STOCK_ID={sid}"),
+        ("📈 Yahoo 股市", f"https://tw.stock.yahoo.com/quote/{sid}"),
+    ]
