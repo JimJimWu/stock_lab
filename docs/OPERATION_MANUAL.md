@@ -516,3 +516,5 @@ GitHub App 沒有 workflows 權限，助理推的 commit 只要包含 `.github/w
 ---
 
 *相關文件：`docs/SYSTEM_GUIDE.md`（系統定義精簡版）、`README.md`（檔案地圖與規則總表）、`docs/workflow-manual-edits.md`（workflow 手改包）。*
+
+- 🗓️ 每日自動資訊卡：價格變化＋三大法人＋月營收（FinMind）＋搜尋連結，開頁自動更新、不用 AI 不吃 token，唯讀不進評分。

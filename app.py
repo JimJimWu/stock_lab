@@ -115,7 +115,7 @@ from backtest_core import (
     summarize_win_rates,
 )
 from validation import walk_forward_validation
-from finmind_data import fetch_institutional
+from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
 from ai_cache import encyclopedia_fresh, report_fingerprint, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
@@ -167,6 +167,17 @@ def get_finmind_institutional(clean_sid):
         lambda: fetch_institutional(clean_sid, token=FINMIND_TOKEN,
                                     today=today_tw()),
         success_ttl=3600, failure_ttl=60,
+        is_success=lambda v: bool(v and v.get("ok")),
+    )
+
+
+def get_finmind_month_revenue(clean_sid):
+    """月營收唯讀顯示：以日期為快取鍵、成功快取 6 小時（每日自動更新）。"""
+    return _FINMIND_CACHE.get_or_fetch(
+        ("finmind_revenue", clean_sid, today_tw().isoformat()),
+        lambda: fetch_month_revenue(clean_sid, token=FINMIND_TOKEN,
+                                    today=today_tw()),
+        success_ttl=6 * 3600, failure_ttl=60,
         is_success=lambda v: bool(v and v.get("ok")),
     )
 
@@ -2773,6 +2784,30 @@ if df is not None and not df.empty:
         )
     else:
         st.caption(f"🏦 三大法人買賣超（FinMind）：暫時取不到（{_fm.get('error', '未知原因')}），不影響其他功能。")
+
+    # 🗓️ 每日自動資訊卡（不用 AI、不吃 token，唯讀不進評分）
+    _rev = get_finmind_month_revenue(clean_sid)
+    _lines = [f"💹 價格變化： {round(current_price, 2)}（{diff:+.2f} / {diff_pct:+.2f}%）"]
+    if _fm.get("ok"):
+        _lines.append(f"🏦 三大法人（{_s['date']}）：合計 {_s['total_lots']:+,.0f} 張"
+                      f"（外資 {_s['foreign_lots']:+,.0f}／投信 {_s['trust_lots']:+,.0f}／自營 {_s['dealer_lots']:+,.0f}）")
+    if _rev.get("ok"):
+        _r = _rev["summary"]
+        _mom = f"{_r['mom_pct']:+.1f}%" if _r["mom_pct"] is not None else "—"
+        _yoy = f"{_r['yoy_pct']:+.1f}%" if _r["yoy_pct"] is not None else "—"
+        _lines.append(f"🧾 月營收 {_r['year']}/{_r['month']:02d}：{_r['revenue'] / 1e8:,.1f} 億元"
+                      f"（月增 {_mom}／年增 {_yoy}）")
+    else:
+        _lines.append(f"🧾 月營收：暫時取不到（{_rev.get('error', '未知原因')}）")
+    _lines.append("💡 每天開頁自動更新，不用按 AI、不吃 token；想看新聞點下方連結。")
+    custom_diagnostic_card(
+        f"🗓️ 每日自動資訊（{today_tw().isoformat()}，唯讀參考、不進評分）",
+        "\n".join(_lines),
+        "success" if diff >= 0 else "warning",
+    )
+    _link_cols = st.columns(4)
+    for _col, (_label, _url) in zip(_link_cols, build_search_links(clean_sid, display_name)):
+        _col.link_button(_label, _url, use_container_width=True)
 
     # 風報比與 3-3-4 建倉試算
     st.divider()
