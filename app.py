@@ -1399,7 +1399,13 @@ def render_backtest_dashboard():
             except Exception:
                 pass
 
-    with st.expander("🏹 連續鎖碼偵測中心（點擊展開）", expanded=False):
+    _hist_rows = 0
+    try:
+        with open(SIGNAL_HISTORY_PATH, encoding="utf-8-sig") as _f:
+            _hist_rows = max(sum(1 for _ in _f) - 1, 0)
+    except Exception:
+        pass
+    with st.expander(f"🏹 連續鎖碼偵測中心（歷史訊號 {_hist_rows} 筆，點擊展開）", expanded=False):
         st.markdown("### 🏹 連續鎖碼偵測中心")
     
         col_main, col_info = st.columns([2.5, 1])
@@ -1474,7 +1480,8 @@ def render_backtest_dashboard():
                                         raw_s_name = str(group['股票名稱'].iloc[0]).strip() if '股票名稱' in group.columns else ""
                                         stock_name = raw_s_name if (raw_s_name and raw_s_name != "nan" and raw_s_name != ticker) else code_to_name.get(ticker, "")
                                         consecutive_stocks.append(f"{ticker} {stock_name} - {signal_name}")
-                            with st.expander(f"查看最近 {target_days} 日連續上榜清單 {date_range_info}", expanded=True):
+                            st.markdown(f"**查看最近 {target_days} 日連續上榜清單 {date_range_info}**")
+                            if True:
                                 if consecutive_stocks:
                                     for item in consecutive_stocks:
                                         st.success(f"✅ {item}")
@@ -1503,7 +1510,8 @@ def render_backtest_dashboard():
                                         raw_s_name = str(group['股票名稱'].iloc[0]).strip() if '股票名稱' in group.columns else ""
                                         stock_name = raw_s_name if (raw_s_name and raw_s_name != "nan" and raw_s_name != ticker) else code_to_name.get(ticker, "")
                                         consecutive_stocks_hist.append(f"{ticker} {stock_name} - {signal_name}")
-                            with st.expander(f"查看歷史 {target_days_hist} 日連續上榜清單 {date_range_info_hist}", expanded=True):
+                            st.markdown(f"**查看歷史 {target_days_hist} 日連續上榜清單 {date_range_info_hist}**")
+                            if True:
                                 if consecutive_stocks_hist:
                                     for item in consecutive_stocks_hist:
                                         st.success(f"✅ {item}")
@@ -1633,140 +1641,143 @@ def render_backtest_dashboard():
         periods = ["T+1", "T+3", "T+5", "T+10", "T+20"]
         ordered_cols = [f"{p} 報酬率(%)" for p in periods if f"{p} 報酬率(%)" in df_plot.columns]
 
-        fig = go.Figure()
+        _t5 = df_plot["T+5 報酬率(%)"].dropna() if "T+5 報酬率(%)" in df_plot.columns else []
+        _t5_wr = f"T+5 勝率 {(len(_t5[_t5 > 0]) / len(_t5) * 100):.1f}%（{len(_t5)} 筆）" if len(_t5) else "T+5 尚無滿期樣本"
+        with st.expander(f"📈 勝率圖表／明細／Walk-forward（即時 {n_live} 筆・{_t5_wr}，點擊展開）", expanded=False):
+            fig = go.Figure()
         
-        signal_color_map = {
-            "⭐【多指標共振】": "#fde047",
-            "🚨【強勢突破】": "#c084fc",
-            "💎【大戶惜售】": "#34d399",
-            "💀【出貨陷阱】": "#f87171",
-            "🐉【深水區潛龍】": "#fb923c",
-            "🔥【低檔底背離】": "#facc15",
-            "⚖️ 區間溫和": "#94a3b8"
-        }
+            signal_color_map = {
+                "⭐【多指標共振】": "#fde047",
+                "🚨【強勢突破】": "#c084fc",
+                "💎【大戶惜售】": "#34d399",
+                "💀【出貨陷阱】": "#f87171",
+                "🐉【深水區潛龍】": "#fb923c",
+                "🔥【低檔底背離】": "#facc15",
+                "⚖️ 區間溫和": "#94a3b8"
+            }
 
-        grouped = df_plot.groupby(signal_col)
-        dynamic_insights = []
+            grouped = df_plot.groupby(signal_col)
+            dynamic_insights = []
 
-        for signal_name, group_df in grouped:
-            win_rates = []
-            text_labels = []
-            for p in periods:
-                col_name = f"{p} 報酬率(%)"
-                if col_name in group_df.columns:
-                    valid_data = group_df[col_name].dropna()
-                    # 🌟 關鍵修正：若該週期尚無任何滿期樣本 (len == 0)，填 None 不畫點，防止 T+20 假性摔到 0.0%
-                    if len(valid_data) > 0:
-                        if signal_name == "💀【出貨陷阱】":
-                            wr = (len(valid_data[valid_data < 0]) / len(valid_data)) * 100
+            for signal_name, group_df in grouped:
+                win_rates = []
+                text_labels = []
+                for p in periods:
+                    col_name = f"{p} 報酬率(%)"
+                    if col_name in group_df.columns:
+                        valid_data = group_df[col_name].dropna()
+                        # 🌟 關鍵修正：若該週期尚無任何滿期樣本 (len == 0)，填 None 不畫點，防止 T+20 假性摔到 0.0%
+                        if len(valid_data) > 0:
+                            if signal_name == "💀【出貨陷阱】":
+                                wr = (len(valid_data[valid_data < 0]) / len(valid_data)) * 100
+                            else:
+                                wr = (len(valid_data[valid_data > 0]) / len(valid_data)) * 100
+                            win_rates.append(wr)
+                            text_labels.append(f"{wr:.1f}%")
                         else:
-                            wr = (len(valid_data[valid_data > 0]) / len(valid_data)) * 100
-                        win_rates.append(wr)
-                        text_labels.append(f"{wr:.1f}%")
+                            win_rates.append(None)
+                            text_labels.append("")
                     else:
                         win_rates.append(None)
                         text_labels.append("")
-                else:
-                    win_rates.append(None)
-                    text_labels.append("")
             
-            valid_wrs = [w for w in win_rates if w is not None]
-            if valid_wrs and max(valid_wrs) > 0:
-                best_val = max(valid_wrs)
-                best_period = periods[win_rates.index(best_val)]
-                dynamic_insights.append(f"**{signal_name}** 在 **{best_period}** 勝率最高（`{best_val:.1f}%`）")
+                valid_wrs = [w for w in win_rates if w is not None]
+                if valid_wrs and max(valid_wrs) > 0:
+                    best_val = max(valid_wrs)
+                    best_period = periods[win_rates.index(best_val)]
+                    dynamic_insights.append(f"**{signal_name}** 在 **{best_period}** 勝率最高（`{best_val:.1f}%`）")
 
-            line_color = signal_color_map.get(signal_name, "#38bdf8")
-            fig.add_trace(go.Scatter(
-                x=periods, y=win_rates, mode='lines+markers+text',
-                name=signal_name, text=text_labels,
-                textposition="top center", line=dict(width=3, color=line_color),
-                marker=dict(size=10),
-                connectgaps=False
-            ))
+                line_color = signal_color_map.get(signal_name, "#38bdf8")
+                fig.add_trace(go.Scatter(
+                    x=periods, y=win_rates, mode='lines+markers+text',
+                    name=signal_name, text=text_labels,
+                    textposition="top center", line=dict(width=3, color=line_color),
+                    marker=dict(size=10),
+                    connectgaps=False
+                ))
         
-        fig.update_layout(
-            title="不同訊號之多週期勝率演變交叉圖", 
-            xaxis_title="持有週期", 
-            yaxis_title="勝率 (%)",
-            yaxis=dict(range=[0, 110]), 
-            hovermode="x unified",
-            legend=dict(orientation="h", yanchor="top", y=-0.2, xanchor="center", x=0.5),
-            margin=dict(l=20, r=20, t=60, b=120)
-        )
+            fig.update_layout(
+                title="不同訊號之多週期勝率演變交叉圖", 
+                xaxis_title="持有週期", 
+                yaxis_title="勝率 (%)",
+                yaxis=dict(range=[0, 110]), 
+                hovermode="x unified",
+                legend=dict(orientation="h", yanchor="top", y=-0.2, xanchor="center", x=0.5),
+                margin=dict(l=20, r=20, t=60, b=120)
+            )
         
-        st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, use_container_width=True)
 
-        # 每期樣本數與平均報酬（即時樣本；未到期不計入但樣本數可見，修 P1-12）
-        summary_live = summarize_win_rates(df_plot, signal_col, reward_cols=ordered_cols)
-        if not summary_live.empty:
-            st.caption("📋 即時樣本每期樣本數／勝率／平均報酬（0 報酬計入分母）")
-            st.dataframe(summary_live, use_container_width=True, hide_index=True)
-        df_back = df[df["樣本來源"] == SOURCE_BACKFILLED]
-        if not df_back.empty:
-            back_plot = df_back[[signal_col] + reward_cols].copy()
-            for col in reward_cols:
-                back_plot[col] = pd.to_numeric(back_plot[col].astype(str).str.replace('%', ''), errors='coerce')
-            summary_back = summarize_win_rates(back_plot, signal_col, reward_cols=ordered_cols)
-            if not summary_back.empty:
-                st.caption("⏪ 回推樣本（選股偏差，勿與即時混算）每期樣本數／勝率／平均報酬")
-                st.dataframe(summary_back, use_container_width=True, hide_index=True)
+            # 每期樣本數與平均報酬（即時樣本；未到期不計入但樣本數可見，修 P1-12）
+            summary_live = summarize_win_rates(df_plot, signal_col, reward_cols=ordered_cols)
+            if not summary_live.empty:
+                st.caption("📋 即時樣本每期樣本數／勝率／平均報酬（0 報酬計入分母）")
+                st.dataframe(summary_live, use_container_width=True, hide_index=True)
+            df_back = df[df["樣本來源"] == SOURCE_BACKFILLED]
+            if not df_back.empty:
+                back_plot = df_back[[signal_col] + reward_cols].copy()
+                for col in reward_cols:
+                    back_plot[col] = pd.to_numeric(back_plot[col].astype(str).str.replace('%', ''), errors='coerce')
+                summary_back = summarize_win_rates(back_plot, signal_col, reward_cols=ordered_cols)
+                if not summary_back.empty:
+                    st.caption("⏪ 回推樣本（選股偏差，勿與即時混算）每期樣本數／勝率／平均報酬")
+                    st.dataframe(summary_back, use_container_width=True, hide_index=True)
 
-        # Walk-forward 驗證：只用即時樣本（回推有選股偏差，不混算）
-        wf_samples = {}
-        for col in ordered_cols:
-            period_name = col.split(" ")[0]
-            rets = pd.to_numeric(
-                df_live[col].astype(str).str.replace('%', ''), errors='coerce')
-            wf_samples[period_name] = [
-                {"date": d, "signal": s, "return_pct": r}
-                for d, s, r in zip(df_live['日期時間'], df_live[signal_col], rets)
-                if pd.notna(r)
-            ]
-        _render_walk_forward(wf_samples)
+            # Walk-forward 驗證：只用即時樣本（回推有選股偏差，不混算）
+            wf_samples = {}
+            for col in ordered_cols:
+                period_name = col.split(" ")[0]
+                rets = pd.to_numeric(
+                    df_live[col].astype(str).str.replace('%', ''), errors='coerce')
+                wf_samples[period_name] = [
+                    {"date": d, "signal": s, "return_pct": r}
+                    for d, s, r in zip(df_live['日期時間'], df_live[signal_col], rets)
+                    if pd.notna(r)
+                ]
+            _render_walk_forward(wf_samples)
 
-        if dynamic_insights:
-            insight_summary = " ｜ ".join(dynamic_insights[:3])
-            st.success(f"🎯 **即時週期勝率指引**：{insight_summary}")
+            if dynamic_insights:
+                insight_summary = " ｜ ".join(dynamic_insights[:3])
+                st.success(f"🎯 **即時週期勝率指引**：{insight_summary}")
 
-        st.markdown("""
-        <div style="background: linear-gradient(135deg, #1e293b, #0f172a); 
-                    border: 1px solid #334155; 
-                    border-radius: 10px; 
-                    padding: 14px 18px; 
-                    margin-top: 15px;">
-            <div style="color: #60a5fa; font-weight: 800; font-size: 15px; margin-bottom: 8px;">
-                📚 雷達五大核心訊號實戰導航（將滑鼠移至 <span style="color:#facc15; font-size: 17px; cursor: help;">❓</span> 查看操盤定義）：
+            st.markdown("""
+            <div style="background: linear-gradient(135deg, #1e293b, #0f172a); 
+                        border: 1px solid #334155; 
+                        border-radius: 10px; 
+                        padding: 14px 18px; 
+                        margin-top: 15px;">
+                <div style="color: #60a5fa; font-weight: 800; font-size: 15px; margin-bottom: 8px;">
+                    📚 雷達五大核心訊號實戰導航（將滑鼠移至 <span style="color:#facc15; font-size: 17px; cursor: help;">❓</span> 查看操盤定義）：
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 15px; font-size: 14px; color: #cbd5e1;">
+                    <div>
+                        <strong>🚨【強勢突破】</strong>
+                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                              title="【量比 >= 1.15 倍 且無量能強流出】&#10;量能爆發且流向偏多。&#10;💡 操作建議：適合短打追價，若 T+1~T+3 勝率見頂應即時分批停利。">❓</span>
+                    </div>
+                    <div>
+                        <strong>💎【大戶惜售】</strong>
+                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                              title="【量比 < 0.7 倍 極致量縮 + 站穩 5MA + RSI >= 50】&#10;極端洗盤結束，籌碼全數鎖定在莊家手中，散戶浮額出盡。&#10;💡 操作建議：真突破機率高達 90%，適合中長線持有 (T+5~T+10) 賺取完整波段。">❓</span>
+                    </div>
+                    <div>
+                        <strong>🔥【低檔底背離】</strong>
+                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                              title="【股價創 10 日新低，但 RSI 拒絕破低且落於 < 40 超跌區】&#10;空方力道衰竭，主力大戶趁破底恐慌默默低接吸籌。&#10;💡 操作建議：屬於左側超跌反轉點，密切注意 T+3~T+5 黃金獲利期！">❓</span>
+                    </div>
+                    <div>
+                        <strong>🐉【深水區潛龍】</strong>
+                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                              title="【回測 60MA 季線 / 240MA 年線 + 極致量縮 + RSI <= 35】&#10;回測長線支撐且無量能強流出，通常具備強大防禦彈力。&#10;💡 操作建議：安全低階位階，停損空間小、波段盈虧比極佳。">❓</span>
+                    </div>
+                    <div>
+                        <strong>💀【出貨陷阱】</strong>
+                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                              title="【成交量爆量 (>= 1.15倍)，但主力籌碼 5 日急劇大倒貨】&#10;高檔假拉抬真出貨，專誘多單追高的毒蘋果。&#10;💡 操作建議：嚴禁追高接刀！已有持股者應於紅棒逢高拔檔。">❓</span>
+                    </div>
+                </div>
             </div>
-            <div style="display: flex; flex-wrap: wrap; gap: 15px; font-size: 14px; color: #cbd5e1;">
-                <div>
-                    <strong>🚨【強勢突破】</strong>
-                    <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【量比 >= 1.15 倍 且無量能強流出】&#10;量能爆發且流向偏多。&#10;💡 操作建議：適合短打追價，若 T+1~T+3 勝率見頂應即時分批停利。">❓</span>
-                </div>
-                <div>
-                    <strong>💎【大戶惜售】</strong>
-                    <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【量比 < 0.7 倍 極致量縮 + 站穩 5MA + RSI >= 50】&#10;極端洗盤結束，籌碼全數鎖定在莊家手中，散戶浮額出盡。&#10;💡 操作建議：真突破機率高達 90%，適合中長線持有 (T+5~T+10) 賺取完整波段。">❓</span>
-                </div>
-                <div>
-                    <strong>🔥【低檔底背離】</strong>
-                    <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【股價創 10 日新低，但 RSI 拒絕破低且落於 < 40 超跌區】&#10;空方力道衰竭，主力大戶趁破底恐慌默默低接吸籌。&#10;💡 操作建議：屬於左側超跌反轉點，密切注意 T+3~T+5 黃金獲利期！">❓</span>
-                </div>
-                <div>
-                    <strong>🐉【深水區潛龍】</strong>
-                    <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【回測 60MA 季線 / 240MA 年線 + 極致量縮 + RSI <= 35】&#10;回測長線支撐且無量能強流出，通常具備強大防禦彈力。&#10;💡 操作建議：安全低階位階，停損空間小、波段盈虧比極佳。">❓</span>
-                </div>
-                <div>
-                    <strong>💀【出貨陷阱】</strong>
-                    <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
-                          title="【成交量爆量 (>= 1.15倍)，但主力籌碼 5 日急劇大倒貨】&#10;高檔假拉抬真出貨，專誘多單追高的毒蘋果。&#10;💡 操作建議：嚴禁追高接刀！已有持股者應於紅棒逢高拔檔。">❓</span>
-                </div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+            """, unsafe_allow_html=True)
 
     except Exception as e:
         st.error(f"儀表板渲染失敗: {e}")
@@ -1998,10 +2009,11 @@ with st.sidebar:
 # ==============================================================================
 # 🏢 AI 產業百科（全區塊通用防禦排版引擎）
 # ==============================================================================
-st.sidebar.markdown("### 🏢 AI 產業百科", help="這裡展示由 AI 深度生成的企業基本面...")
 db = load_industry_db()
 target_sid_str = str(target_sid).strip()
 stock_info = db.get(target_sid_str)
+_enc_summary = f"已建檔・更新 {stock_info.get('last_updated', '未知')}" if stock_info else "未建檔"
+st.sidebar.markdown(f"### 🏢 AI 產業百科（{_enc_summary}）", help="這裡展示由 AI 深度生成的企業基本面...")
 
 if stock_info:
     def universal_format(data):
@@ -3012,109 +3024,114 @@ if df is not None and not df.empty:
         else:
             st.session_state["ai_reports_archive"] = {}
 
-    # 2. 觸發生成新報告按鈕
-    if st.button("🧠 召喚黑馬 AI 戰略官：產出今日買賣決策報告 (消耗 1 次額度)", use_container_width=True):
-        with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
-            try:
-                ai_model = genai.GenerativeModel("gemini-2.5-flash")
-                inst_hold_val = a_data.get('法人持股', 0) if a_data else 0
-                ann_gm_text = " ➔ ".join([f"{k[-2:]}年:{v}%" for k, v in fin_trend["annual_gm_dict"].items()]) if fin_trend["annual_gm_dict"] else f"最新: {fin_trend['latest_gm']}"
-                
-                decision_prompt = f"""
-                你現在是『🐎 黑馬雷達』首席量化操盤手。請根據以下【確切已知事實】為吳秉諺產出簡潔犀利的買賣決策報告：
-                - 標的：{display_name}，現價：{current_price} 元（漲跌：{diff_pct}%）
-                - 均線與指標：5MA={ma5_val}, 20MA={ma20_val} (月線乖離率 {bias_20}%), 60MA={ma60_val}, RSI={rsi_val}, 均線糾結度={ma_spread_pct}%
-                - 量價與防線：今日量比={round(vol_ratio, 2)}x ({vol_diag_msg})，關鍵結構支撐={weighted_support}元，盈虧比=1:{rr_ratio}
-                - 量能流向（非法人買賣超）：近5日{chip_results['net_buy_5d']} ({chip_results['inst_status']})，法人持股={round(inst_hold_val, 1) if isinstance(inst_hold_val, (int, float)) else 0}%
-                - 財報與毛利趨勢：{fin_trend['status_tag']}，歷年毛利={ann_gm_text}，營業利益率={fin_trend['latest_opm']}%，診斷={fin_trend['diagnosis_text']}
-                
-                請以繁體中文輸出 3 點結論（不超過 250 字，嚴禁模糊推測）：
-                1. 【多空位階總評】：（明確給出：積極買進 / 拉回分批佈局 / 觀望勿追 / 逢高減碼）
-                2. 【核心判斷依據】：（結合毛利保護傘、籌碼鎖碼與乖離率說明原因）
-                3. 【具體操作紀律】：（給出進場參考價、加碼條件與鐵血停損價）
-                """
-                ai_resp = ai_model.generate_content(decision_prompt)
-                
-                # 取得台灣時間戳記 (UTC+8)
-                tw_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
-                
-                # 寫入記憶庫與本地 JSON 檔案
-                report_entry = {
-                    "stock": display_name,
-                    "price": current_price,
-                    "timestamp": tw_time,
-                    "content": ai_resp.text
-                }
-                st.session_state["ai_reports_archive"][display_name] = report_entry
-                
+    _ai_archive = st.session_state.get("ai_reports_archive", {})
+    _ai_cur = _ai_archive.get(display_name)
+    _ai_summary = f"本檔報告 {_ai_cur['timestamp'][:10]}" if _ai_cur else "本檔尚無報告"
+    with st.expander(f"🧠 AI 戰略官決策（{_ai_summary}・已儲存 {len(_ai_archive)} 檔，點擊展開）", expanded=False):
+        # 2. 觸發生成新報告按鈕
+        if st.button("🧠 召喚黑馬 AI 戰略官：產出今日買賣決策報告 (消耗 1 次額度)", use_container_width=True):
+            with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
                 try:
-                    with open(AI_HISTORY_FILE, "w", encoding="utf-8") as f:
-                        json.dump(st.session_state["ai_reports_archive"], f, ensure_ascii=False, indent=2)
-                except Exception:
-                    pass
-            except Exception as ex:
-                st.error(f"AI 決策官連線異常：{ex}")
+                    ai_model = genai.GenerativeModel("gemini-2.5-flash")
+                    inst_hold_val = a_data.get('法人持股', 0) if a_data else 0
+                    ann_gm_text = " ➔ ".join([f"{k[-2:]}年:{v}%" for k, v in fin_trend["annual_gm_dict"].items()]) if fin_trend["annual_gm_dict"] else f"最新: {fin_trend['latest_gm']}"
+                
+                    decision_prompt = f"""
+                    你現在是『🐎 黑馬雷達』首席量化操盤手。請根據以下【確切已知事實】為吳秉諺產出簡潔犀利的買賣決策報告：
+                    - 標的：{display_name}，現價：{current_price} 元（漲跌：{diff_pct}%）
+                    - 均線與指標：5MA={ma5_val}, 20MA={ma20_val} (月線乖離率 {bias_20}%), 60MA={ma60_val}, RSI={rsi_val}, 均線糾結度={ma_spread_pct}%
+                    - 量價與防線：今日量比={round(vol_ratio, 2)}x ({vol_diag_msg})，關鍵結構支撐={weighted_support}元，盈虧比=1:{rr_ratio}
+                    - 量能流向（非法人買賣超）：近5日{chip_results['net_buy_5d']} ({chip_results['inst_status']})，法人持股={round(inst_hold_val, 1) if isinstance(inst_hold_val, (int, float)) else 0}%
+                    - 財報與毛利趨勢：{fin_trend['status_tag']}，歷年毛利={ann_gm_text}，營業利益率={fin_trend['latest_opm']}%，診斷={fin_trend['diagnosis_text']}
+                
+                    請以繁體中文輸出 3 點結論（不超過 250 字，嚴禁模糊推測）：
+                    1. 【多空位階總評】：（明確給出：積極買進 / 拉回分批佈局 / 觀望勿追 / 逢高減碼）
+                    2. 【核心判斷依據】：（結合毛利保護傘、籌碼鎖碼與乖離率說明原因）
+                    3. 【具體操作紀律】：（給出進場參考價、加碼條件與鐵血停損價）
+                    """
+                    ai_resp = ai_model.generate_content(decision_prompt)
+                
+                    # 取得台灣時間戳記 (UTC+8)
+                    tw_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
+                
+                    # 寫入記憶庫與本地 JSON 檔案
+                    report_entry = {
+                        "stock": display_name,
+                        "price": current_price,
+                        "timestamp": tw_time,
+                        "content": ai_resp.text
+                    }
+                    st.session_state["ai_reports_archive"][display_name] = report_entry
+                
+                    try:
+                        with open(AI_HISTORY_FILE, "w", encoding="utf-8") as f:
+                            json.dump(st.session_state["ai_reports_archive"], f, ensure_ascii=False, indent=2)
+                    except Exception:
+                        pass
+                except Exception as ex:
+                    st.error(f"AI 決策官連線異常：{ex}")
 
-    # 3. 常駐顯示當前股票已產出的決策報告（不因畫面重整或操作其他按鈕而消失）
-    current_saved_report = st.session_state.get("ai_reports_archive", {}).get(display_name)
-    if current_saved_report:
-        st.info(
-            f"🕒 **報告產出時間**：{current_saved_report['timestamp']} ｜ **當下基準價**：{current_saved_report['price']} 元\n\n"
-            f"{current_saved_report['content']}"
-        )
+        # 3. 常駐顯示當前股票已產出的決策報告（不因畫面重整或操作其他按鈕而消失）
+        current_saved_report = st.session_state.get("ai_reports_archive", {}).get(display_name)
+        if current_saved_report:
+            st.info(
+                f"🕒 **報告產出時間**：{current_saved_report['timestamp']} ｜ **當下基準價**：{current_saved_report['price']} 元\n\n"
+                f"{current_saved_report['content']}"
+            )
         
-        # 提供單一股票報告本機下載按鈕
-        single_txt = (
-            f"【🐎 黑馬雷達 AI 戰略官決策報告】\n"
-            f"標的：{current_saved_report['stock']}\n"
-            f"產出時間：{current_saved_report['timestamp']}\n"
-            f"基準現價：{current_saved_report['price']} 元\n"
-            f"{'='*45}\n"
-            f"{current_saved_report['content']}\n"
-        )
-        st.download_button(
-            label=f"💾 下載【{display_name}】決策報告 (.txt 永久保存)",
-            data=single_txt,
-            file_name=f"AI決策報告_{display_name}_{current_saved_report['timestamp'][:10]}.txt",
-            mime="text/plain",
-            key=f"dl_ai_{display_name}"
-        )
+            # 提供單一股票報告本機下載按鈕
+            single_txt = (
+                f"【🐎 黑馬雷達 AI 戰略官決策報告】\n"
+                f"標的：{current_saved_report['stock']}\n"
+                f"產出時間：{current_saved_report['timestamp']}\n"
+                f"基準現價：{current_saved_report['price']} 元\n"
+                f"{'='*45}\n"
+                f"{current_saved_report['content']}\n"
+            )
+            st.download_button(
+                label=f"💾 下載【{display_name}】決策報告 (.txt 永久保存)",
+                data=single_txt,
+                file_name=f"AI決策報告_{display_name}_{current_saved_report['timestamp'][:10]}.txt",
+                mime="text/plain",
+                key=f"dl_ai_{display_name}"
+            )
 
-    # 4. 集中調閱面板：查看所有曾經產出過的歷史報告
-    archive_dict = st.session_state.get("ai_reports_archive", {})
-    if archive_dict:
-        with st.expander(f"📚 點擊展開：歷史 AI 決策檔案庫（目前已儲存 {len(archive_dict)} 檔標的報告）"):
-            all_reports_txt = "【🐎 黑馬雷達 AI 戰略官 - 歷史決策總覽】\n\n"
+        # 4. 集中調閱面板：查看所有曾經產出過的歷史報告
+        archive_dict = st.session_state.get("ai_reports_archive", {})
+        if archive_dict:
+            st.markdown(f"**📚 歷史 AI 決策檔案庫（目前已儲存 {len(archive_dict)} 檔標的報告）**")
+        if archive_dict:
+                all_reports_txt = "【🐎 黑馬雷達 AI 戰略官 - 歷史決策總覽】\n\n"
             
-            # 依時間由新到舊排序顯示
-            sorted_items = sorted(archive_dict.values(), key=lambda x: x.get("timestamp", ""), reverse=True)
-            for item in sorted_items:
-                st.markdown(f"#### 📌 {item['stock']} （基準價：{item['price']} 元｜時間：{item['timestamp']}）")
-                st.write(item["content"])
-                st.divider()
-                all_reports_txt += (
-                    f"📌 標的：{item['stock']} | 基準價：{item['price']} 元 | 時間：{item['timestamp']}\n"
-                    f"{item['content']}\n"
-                    f"{'-'*50}\n\n"
-                )
+                # 依時間由新到舊排序顯示
+                sorted_items = sorted(archive_dict.values(), key=lambda x: x.get("timestamp", ""), reverse=True)
+                for item in sorted_items:
+                    st.markdown(f"#### 📌 {item['stock']} （基準價：{item['price']} 元｜時間：{item['timestamp']}）")
+                    st.write(item["content"])
+                    st.divider()
+                    all_reports_txt += (
+                        f"📌 標的：{item['stock']} | 基準價：{item['price']} 元 | 時間：{item['timestamp']}\n"
+                        f"{item['content']}\n"
+                        f"{'-'*50}\n\n"
+                    )
             
-            col_arc1, col_arc2 = st.columns(2)
-            with col_arc1:
-                st.download_button(
-                    label="📥 一鍵打包下載全部歷史報告 (.txt)",
-                    data=all_reports_txt,
-                    file_name=f"黑馬AI決策總覽_{now_tw().strftime('%Y%m%d')}.txt",
-                    mime="text/plain",
-                    use_container_width=True
-                )
-            with col_arc2:
-                if st.button("🗑️ 清空歷史決策檔案庫", use_container_width=True):
-                    st.session_state["ai_reports_archive"] = {}
-                    if os.path.exists(AI_HISTORY_FILE):
-                        try:
-                            os.remove(AI_HISTORY_FILE)
-                        except Exception:
-                            pass
+                col_arc1, col_arc2 = st.columns(2)
+                with col_arc1:
+                    st.download_button(
+                        label="📥 一鍵打包下載全部歷史報告 (.txt)",
+                        data=all_reports_txt,
+                        file_name=f"黑馬AI決策總覽_{now_tw().strftime('%Y%m%d')}.txt",
+                        mime="text/plain",
+                        use_container_width=True
+                    )
+                with col_arc2:
+                    if st.button("🗑️ 清空歷史決策檔案庫", use_container_width=True):
+                        st.session_state["ai_reports_archive"] = {}
+                        if os.path.exists(AI_HISTORY_FILE):
+                            try:
+                                os.remove(AI_HISTORY_FILE)
+                            except Exception:
+                                pass
                     st.rerun()
     # ==============================================================================
     # 🌟 【第 4 層：底部戰情推播控制台】
