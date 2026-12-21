@@ -13,6 +13,7 @@ from signals import (
     detect_divergence,
     detect_dragon_support,
     select_top_buy_candidates,
+    select_vip_push_candidates,
     split_candidates,
 )
 
@@ -118,7 +119,7 @@ class TestPriorityAndSecondary(unittest.TestCase):
         self.assertIn("區間溫和", d["status_msg"])
 
 
-class TestTrapNotInTop5(unittest.TestCase):
+class TestTrapNotInTop3(unittest.TestCase):
     def _cands(self):
         cands = [{"sid": f"B{i}", "score": 90 - i, "is_trap": False,
                   "status_msg": "🚨【強勢突破】"} for i in range(6)]
@@ -126,9 +127,9 @@ class TestTrapNotInTop5(unittest.TestCase):
                       "status_msg": "💀【出貨陷阱】"})
         return cands
 
-    def test_trap_excluded_from_top5(self):
+    def test_trap_excluded_from_top3(self):
         top = select_top_buy_candidates(self._cands())
-        self.assertEqual(len(top), 5)
+        self.assertEqual(len(top), 3)
         self.assertNotIn("TRAP", [c["sid"] for c in top])
 
     def test_split_separates_traps(self):
@@ -140,6 +141,15 @@ class TestTrapNotInTop5(unittest.TestCase):
         cands = [{"sid": "A", "score": 10, "is_trap": False,
                   "status_msg": "🚨【強勢突破】"}]
         self.assertEqual(select_top_buy_candidates(cands), [])
+
+
+class TestVipTop3(unittest.TestCase):
+    def test_only_top3_vip_by_score(self):
+        cands=[{"sid":f"V{i}","score":i*10,"is_vip":True,"has_star":True,"is_trap":False,"status_msg":"金星"} for i in range(1,7)]
+        cands.append({"sid":"TRAP","score":999,"is_vip":True,"has_star":True,"is_trap":True,"status_msg":"出貨陷阱"})
+        cands.append({"sid":"NONVIP","score":998,"is_vip":False,"has_star":True,"is_trap":False,"status_msg":"金星"})
+        got=select_vip_push_candidates(cands)
+        self.assertEqual([c["sid"] for c in got],["V6","V5","V4"])
 
 
 class TestDragonDivergenceHelpers(unittest.TestCase):

@@ -210,10 +210,25 @@ def split_candidates(candidates):
     return buys, traps
 
 
-def select_top_buy_candidates(candidates, limit=5, min_score=25.0):
+def select_top_buy_candidates(candidates, limit=3, min_score=25.0):
     """Top N 買訊推播名單：陷阱不參與競爭、不佔名額（P1-6）。"""
     buys, _ = split_candidates(candidates)
     return [c for c in buys if c.get("score", 0) >= min_score][:limit]
+
+
+def is_vip_push_signal(candidate):
+    """自選股 VIP 推播資格訊號：金星／潛龍／底背離，陷阱不走此通道。"""
+    if is_trap_candidate(candidate) or not candidate.get("is_vip"):
+        return False
+    msg = str(candidate.get("status_msg", ""))
+    return bool(candidate.get("has_star")) or "潛龍" in msg or "底背離" in msg
+
+
+def select_vip_push_candidates(candidates, limit=3):
+    """自選股 VIP 只推分數前 3 名，避免一次通知太多；紀錄不受影響。"""
+    vip = [c for c in candidates if is_vip_push_signal(c)]
+    vip.sort(key=lambda x: x.get("score", 0), reverse=True)
+    return vip[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +319,7 @@ def flow_score(ratio):
     return min(max((float(ratio) / FLOW_SCORE_FULL_RATIO) * 100, 0), 100)
 
 
-# --- 葛蘭碧八條（第九批補完①⑤⑥⑦；附加標註，不影響主訊號/評分/Top5）---
+# --- 葛蘭碧八條（第九批補完①⑤⑥⑦；附加標註，不影響主訊號/評分/Top3）---
 GRANVILLE_RULES = [
     ("G1_BUY", "①", "買進", "均線止跌轉平，股價向上突破 20MA"),
     ("G2_BUY", "②", "買進", "回檔 20MA 獲支撐"),
@@ -322,7 +337,7 @@ def detect_granville_signals(df_kline):
 
     回傳 list[dict]：code/num/category/badge/detail/color。
     ②③④⑧定義與原 app.py 版一致；①⑤⑥⑦為第九批補齊。
-    本函式只做標註，不參與主訊號優先序、評分或 Top5。
+    本函式只做標註，不參與主訊號優先序、評分或 Top3。
     """
     out = []
     if df_kline is None or len(df_kline) < 25:
@@ -427,7 +442,7 @@ def _dp_pivots(values, kind):
 def detect_double_patterns(df_kline, lookback=60, tolerance=0.035, min_trend_pct=0.08):
     """偵測 W底 / M頂，回傳 list[dict]（可能同時有兩種型態）。
 
-    純顯示輔助：不參與主訊號、評分、Top5、推播或回測。
+    純顯示輔助：不參與主訊號、評分、Top3、推播或回測。
     修正 Gemini 原案：平台轉折去重、掃描候選配對（非只取最後兩個）、
     W底驗前段跌勢、M頂驗前段漲勢、第二底/頂量縮註記、
     頸線突破/跌破量能分級、W 與 M 同時成立都回傳不互相蓋掉。
