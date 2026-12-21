@@ -1399,119 +1399,120 @@ def render_backtest_dashboard():
             except Exception:
                 pass
 
-    st.markdown("### 🏹 連續鎖碼偵測中心")
+    with st.expander("🏹 連續鎖碼偵測中心（點擊展開）", expanded=False):
+        st.markdown("### 🏹 連續鎖碼偵測中心")
     
-    col_main, col_info = st.columns([2.5, 1])
+        col_main, col_info = st.columns([2.5, 1])
     
-    with col_info:
-        st.markdown("""
-        <div style="background: linear-gradient(145deg, #1e293b, #0f172a); 
-                    border: 1px solid #334155; 
-                    border-left: 5px solid #38bdf8; 
-                    padding: 18px 20px; 
-                    border-radius: 12px; 
-                    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);">
-            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid #334155; padding-bottom: 10px;">
-                <span style="font-size: 22px;">🏹</span>
-                <span style="color: #38bdf8; font-size: 18px; font-weight: 900; letter-spacing: 0.5px;">連續鎖碼偵測核心指南</span>
-            </div>
-            <div style="color: #e2e8f0; font-size: 15px; line-height: 1.7; display: flex; flex-direction: column; gap: 10px;">
-                <div>
-                    🔍 <strong style="color: #67e8f9;">運作原理：</strong>
-                    調閱歷史資料庫，過濾出最近 N 個交易日<strong>連續出現相同核心訊號</strong>的極端強勢股。
+        with col_info:
+            st.markdown("""
+            <div style="background: linear-gradient(145deg, #1e293b, #0f172a); 
+                        border: 1px solid #334155; 
+                        border-left: 5px solid #38bdf8; 
+                        padding: 18px 20px; 
+                        border-radius: 12px; 
+                        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);">
+                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid #334155; padding-bottom: 10px;">
+                    <span style="font-size: 22px;">🏹</span>
+                    <span style="color: #38bdf8; font-size: 18px; font-weight: 900; letter-spacing: 0.5px;">連續鎖碼偵測核心指南</span>
                 </div>
-                <div>
-                    🛡️ <strong style="color: #a7f3d0;">策略意義：</strong>
-                    徹底消滅「單日一日遊」的假突破與騙線，確認主力大戶正在<strong>分批持續吸籌或強勢鎖碼</strong>。
+                <div style="color: #e2e8f0; font-size: 15px; line-height: 1.7; display: flex; flex-direction: column; gap: 10px;">
+                    <div>
+                        🔍 <strong style="color: #67e8f9;">運作原理：</strong>
+                        調閱歷史資料庫，過濾出最近 N 個交易日<strong>連續出現相同核心訊號</strong>的極端強勢股。
+                    </div>
+                    <div>
+                        🛡️ <strong style="color: #a7f3d0;">策略意義：</strong>
+                        徹底消滅「單日一日遊」的假突破與騙線，確認主力大戶正在<strong>分批持續吸籌或強勢鎖碼</strong>。
+                    </div>
+                    <div>
+                        ⏰ <strong style="color: #fed7aa;">實戰時機：</strong>
+                        建議於<strong>每日開盤前（08:30）</strong>檢視最新名單，直接將其列為當日早盤核心重兵盯盤對象。
+                    </div>
                 </div>
-                <div>
-                    ⏰ <strong style="color: #fed7aa;">實戰時機：</strong>
-                    建議於<strong>每日開盤前（08:30）</strong>檢視最新名單，直接將其列為當日早盤核心重兵盯盤對象。
+                <div style="margin-top: 14px; padding: 8px 12px; background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.25); border-radius: 8px; color: #facc15; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
+                    <span>📌</span>
+                    <span>單日多次掃描將自動以最後一次狀態為準</span>
                 </div>
             </div>
-            <div style="margin-top: 14px; padding: 8px 12px; background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.25); border-radius: 8px; color: #facc15; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
-                <span>📌</span>
-                <span>單日多次掃描將自動以最後一次狀態為準</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+            """, unsafe_allow_html=True)
 
-    with col_main:
-        log_file_path = SIGNAL_HISTORY_PATH
-        if os.path.exists(log_file_path):
-            try:
-                df_history = pd.read_csv(log_file_path, encoding="utf-8-sig", on_bad_lines='skip')
-                df_history.columns = [c.strip() for c in df_history.columns]
-                if "日期時間" in df_history.columns and "股票代號" in df_history.columns and "核心訊號" in df_history.columns:
-                    df_history['日期'] = pd.to_datetime(df_history['日期時間'], errors='coerce').dt.date
-                    df_history = df_history.dropna(subset=['日期'])
+        with col_main:
+            log_file_path = SIGNAL_HISTORY_PATH
+            if os.path.exists(log_file_path):
+                try:
+                    df_history = pd.read_csv(log_file_path, encoding="utf-8-sig", on_bad_lines='skip')
+                    df_history.columns = [c.strip() for c in df_history.columns]
+                    if "日期時間" in df_history.columns and "股票代號" in df_history.columns and "核心訊號" in df_history.columns:
+                        df_history['日期'] = pd.to_datetime(df_history['日期時間'], errors='coerce').dt.date
+                        df_history = df_history.dropna(subset=['日期'])
                     
-                    # 靜默清洗 1：統一剝離 .TW/.TWO 後綴，確保同股跨日能正確歸戶
-                    df_history['股票代號'] = df_history['股票代號'].astype(str).str.split('.').str[0].str.strip()
-                    df_history['核心訊號'] = df_history['核心訊號'].apply(force_clean)
+                        # 靜默清洗 1：統一剝離 .TW/.TWO 後綴，確保同股跨日能正確歸戶
+                        df_history['股票代號'] = df_history['股票代號'].astype(str).str.split('.').str[0].str.strip()
+                        df_history['核心訊號'] = df_history['核心訊號'].apply(force_clean)
                     
-                    # 靜默清洗 2：排除非多頭鎖碼訊號（剔除區間溫和與出貨陷阱）
-                    df_history = df_history[~df_history['核心訊號'].isin(["⚖️ 區間溫和", "💀【出貨陷阱】"])]
+                        # 靜默清洗 2：排除非多頭鎖碼訊號（剔除區間溫和與出貨陷阱）
+                        df_history = df_history[~df_history['核心訊號'].isin(["⚖️ 區間溫和", "💀【出貨陷阱】"])]
                     
-                    df_daily = df_history.drop_duplicates(subset=['日期', '股票代號'], keep='last')
-                    all_available_dates = sorted(df_daily['日期'].unique(), reverse=True)
+                        df_daily = df_history.drop_duplicates(subset=['日期', '股票代號'], keep='last')
+                        all_available_dates = sorted(df_daily['日期'].unique(), reverse=True)
                     
-                    tab1, tab2 = st.tabs(["🚀 最新盤前偵測", "⏪ 歷史時光機回測"])
-                    with tab1:
-                        target_days = st.slider("🔥 選擇最近連續上榜天數", min_value=2, max_value=5, value=2, key="slider_latest")
-                        consecutive_stocks = []
-                        date_range_info = ""
-                        if len(all_available_dates) >= target_days:
-                            check_dates = all_available_dates[:target_days]
-                            start_date_str = min(check_dates).strftime("%m/%d")
-                            end_date_str = max(check_dates).strftime("%m/%d")
-                            date_range_info = f"(觸發區間: {start_date_str} ~ {end_date_str})"
-                            df_recent = df_daily[df_daily['日期'].isin(check_dates)]
-                            for ticker, group in df_recent.groupby('股票代號'):
-                                if len(group) == target_days and group['核心訊號'].nunique() == 1:
-                                    signal_name = group['核心訊號'].iloc[0]
-                                    raw_s_name = str(group['股票名稱'].iloc[0]).strip() if '股票名稱' in group.columns else ""
-                                    stock_name = raw_s_name if (raw_s_name and raw_s_name != "nan" and raw_s_name != ticker) else code_to_name.get(ticker, "")
-                                    consecutive_stocks.append(f"{ticker} {stock_name} - {signal_name}")
-                        with st.expander(f"查看最近 {target_days} 日連續上榜清單 {date_range_info}", expanded=True):
-                            if consecutive_stocks:
-                                for item in consecutive_stocks:
-                                    st.success(f"✅ {item}")
-                            else:
-                                st.info("該區間內，暫無連續出現相同訊號的標的。")
+                        tab1, tab2 = st.tabs(["🚀 最新盤前偵測", "⏪ 歷史時光機回測"])
+                        with tab1:
+                            target_days = st.slider("🔥 選擇最近連續上榜天數", min_value=2, max_value=5, value=2, key="slider_latest")
+                            consecutive_stocks = []
+                            date_range_info = ""
+                            if len(all_available_dates) >= target_days:
+                                check_dates = all_available_dates[:target_days]
+                                start_date_str = min(check_dates).strftime("%m/%d")
+                                end_date_str = max(check_dates).strftime("%m/%d")
+                                date_range_info = f"(觸發區間: {start_date_str} ~ {end_date_str})"
+                                df_recent = df_daily[df_daily['日期'].isin(check_dates)]
+                                for ticker, group in df_recent.groupby('股票代號'):
+                                    if len(group) == target_days and group['核心訊號'].nunique() == 1:
+                                        signal_name = group['核心訊號'].iloc[0]
+                                        raw_s_name = str(group['股票名稱'].iloc[0]).strip() if '股票名稱' in group.columns else ""
+                                        stock_name = raw_s_name if (raw_s_name and raw_s_name != "nan" and raw_s_name != ticker) else code_to_name.get(ticker, "")
+                                        consecutive_stocks.append(f"{ticker} {stock_name} - {signal_name}")
+                            with st.expander(f"查看最近 {target_days} 日連續上榜清單 {date_range_info}", expanded=True):
+                                if consecutive_stocks:
+                                    for item in consecutive_stocks:
+                                        st.success(f"✅ {item}")
+                                else:
+                                    st.info("該區間內，暫無連續出現相同訊號的標的。")
 
-                    with tab2:
-                        col_d1, col_d2 = st.columns(2)
-                        with col_d1:
-                            default_date = all_available_dates[0] if all_available_dates else today_tw()
-                            base_date = st.date_input("📅 選擇歷史基準日", value=default_date)
-                        with col_d2:
-                            target_days_hist = st.slider("🔥 選擇歷史連續天數", min_value=2, max_value=5, value=2, key="slider_hist")
-                        consecutive_stocks_hist = []
-                        date_range_info_hist = ""
-                        past_dates = [d for d in all_available_dates if d <= base_date]
-                        if len(past_dates) >= target_days_hist:
-                            check_dates_hist = past_dates[:target_days_hist]
-                            start_date_str_h = min(check_dates_hist).strftime("%m/%d")
-                            end_date_str_h = max(check_dates_hist).strftime("%m/%d")
-                            date_range_info_hist = f"(觸發區間: {start_date_str_h} ~ {end_date_str_h})"
-                            df_hist_range = df_daily[df_daily['日期'].isin(check_dates_hist)]
-                            for ticker, group in df_hist_range.groupby('股票代號'):
-                                if len(group) == target_days_hist and group['核心訊號'].nunique() == 1:
-                                    signal_name = group['核心訊號'].iloc[0]
-                                    raw_s_name = str(group['股票名稱'].iloc[0]).strip() if '股票名稱' in group.columns else ""
-                                    stock_name = raw_s_name if (raw_s_name and raw_s_name != "nan" and raw_s_name != ticker) else code_to_name.get(ticker, "")
-                                    consecutive_stocks_hist.append(f"{ticker} {stock_name} - {signal_name}")
-                        with st.expander(f"查看歷史 {target_days_hist} 日連續上榜清單 {date_range_info_hist}", expanded=True):
-                            if consecutive_stocks_hist:
-                                for item in consecutive_stocks_hist:
-                                    st.success(f"✅ {item}")
-                            else:
-                                st.info(f"在 {date_range_info_hist} 區間內，無連續出現相同訊號的標的。")
-            except Exception as e:
-                st.error(f"連續偵測運算發生錯誤: {e}")
-        else:
-            st.warning("尚未產生回測日誌，無法進行連續偵測。")
+                        with tab2:
+                            col_d1, col_d2 = st.columns(2)
+                            with col_d1:
+                                default_date = all_available_dates[0] if all_available_dates else today_tw()
+                                base_date = st.date_input("📅 選擇歷史基準日", value=default_date)
+                            with col_d2:
+                                target_days_hist = st.slider("🔥 選擇歷史連續天數", min_value=2, max_value=5, value=2, key="slider_hist")
+                            consecutive_stocks_hist = []
+                            date_range_info_hist = ""
+                            past_dates = [d for d in all_available_dates if d <= base_date]
+                            if len(past_dates) >= target_days_hist:
+                                check_dates_hist = past_dates[:target_days_hist]
+                                start_date_str_h = min(check_dates_hist).strftime("%m/%d")
+                                end_date_str_h = max(check_dates_hist).strftime("%m/%d")
+                                date_range_info_hist = f"(觸發區間: {start_date_str_h} ~ {end_date_str_h})"
+                                df_hist_range = df_daily[df_daily['日期'].isin(check_dates_hist)]
+                                for ticker, group in df_hist_range.groupby('股票代號'):
+                                    if len(group) == target_days_hist and group['核心訊號'].nunique() == 1:
+                                        signal_name = group['核心訊號'].iloc[0]
+                                        raw_s_name = str(group['股票名稱'].iloc[0]).strip() if '股票名稱' in group.columns else ""
+                                        stock_name = raw_s_name if (raw_s_name and raw_s_name != "nan" and raw_s_name != ticker) else code_to_name.get(ticker, "")
+                                        consecutive_stocks_hist.append(f"{ticker} {stock_name} - {signal_name}")
+                            with st.expander(f"查看歷史 {target_days_hist} 日連續上榜清單 {date_range_info_hist}", expanded=True):
+                                if consecutive_stocks_hist:
+                                    for item in consecutive_stocks_hist:
+                                        st.success(f"✅ {item}")
+                                else:
+                                    st.info(f"在 {date_range_info_hist} 區間內，無連續出現相同訊號的標的。")
+                except Exception as e:
+                    st.error(f"連續偵測運算發生錯誤: {e}")
+            else:
+                st.warning("尚未產生回測日誌，無法進行連續偵測。")
 
     st.markdown("---")
     st.markdown("## 📈 策略多週期持股勝率模擬分析儀")
@@ -1970,26 +1971,27 @@ with st.sidebar:
     st.divider()
     
     # 4. 🌐 外部情資鏈結
-    st.markdown("### 🌐 外部戰情資料庫")
-    link_col1, link_col2 = st.columns(2)
-    link_col1.link_button("📈 Yahoo 股市", f"https://tw.stock.yahoo.com/quote/{target_sid}", use_container_width=True)
-    link_col2.link_button("💰 財務報表", f"https://goodinfo.tw/tw/StockDetail.asp?STOCK_ID={target_sid}", use_container_width=True)
+    with st.expander("🌐 外部戰情資料庫（點擊展開）", expanded=False):
+        st.markdown("### 🌐 外部戰情資料庫")
+        link_col1, link_col2 = st.columns(2)
+        link_col1.link_button("📈 Yahoo 股市", f"https://tw.stock.yahoo.com/quote/{target_sid}", use_container_width=True)
+        link_col2.link_button("💰 財務報表", f"https://goodinfo.tw/tw/StockDetail.asp?STOCK_ID={target_sid}", use_container_width=True)
     
-    chip_col1, chip_col2 = st.columns(2)
-    chip_col1.link_button(
-        "🕵️ 融資融券", 
-        f"https://goodinfo.tw/tw/ShowMarginChart.asp?STOCK_ID={target_sid}", 
-        use_container_width=True, 
-        type="primary",
-        help="跳轉至 Goodinfo 查看融資、融券餘額與券資比變化。"
-    )
-    chip_col2.link_button(
-        "🏦 三大法人（Goodinfo）", 
-        f"https://goodinfo.tw/tw/ShowBuySaleChart.asp?STOCK_ID={target_sid}", 
-        use_container_width=True, 
-        type="primary",
-        help="跳轉至 Goodinfo 查看外資、投信、自營商買賣超明細。"
-    )
+        chip_col1, chip_col2 = st.columns(2)
+        chip_col1.link_button(
+            "🕵️ 融資融券", 
+            f"https://goodinfo.tw/tw/ShowMarginChart.asp?STOCK_ID={target_sid}", 
+            use_container_width=True, 
+            type="primary",
+            help="跳轉至 Goodinfo 查看融資、融券餘額與券資比變化。"
+        )
+        chip_col2.link_button(
+            "🏦 三大法人（Goodinfo）", 
+            f"https://goodinfo.tw/tw/ShowBuySaleChart.asp?STOCK_ID={target_sid}", 
+            use_container_width=True, 
+            type="primary",
+            help="跳轉至 Goodinfo 查看外資、投信、自營商買賣超明細。"
+        )
 
     st.divider()
 
@@ -2035,7 +2037,7 @@ if stock_info:
         return str(data).strip()
 
     # 五大百科區塊全面採用 universal_format
-    with st.sidebar.expander("🎯 個股主要業務", expanded=True):
+    with st.sidebar.expander("🎯 個股主要業務", expanded=False):
         st.info(universal_format(stock_info.get("company_brief")))
         
     with st.sidebar.expander("📍 產業市場規模", expanded=False):
@@ -2641,52 +2643,53 @@ if df is not None and not df.empty:
     granville_results = detect_granville_signals(df)
 
     # 2. 若有符合的葛蘭碧法則，以精美 Dark Mode 徽章卡片呈現
-    st.markdown("#### 🧭 葛蘭碧法則位階偵測（八條：①②③④買進・⑤⑥⑦賣出・⑧警示，僅附加標註）")
-    if not granville_results:
-        st.caption("目前未觸發任何葛蘭碧法則。")
-    if granville_results:
-        for sig in granville_results:
-            sig_border = sig.get("color", "#38bdf8")
+    with st.expander(f"🧭 葛蘭碧＋📐 型態偵測（葛蘭碧 {len(granville_results)} 條・型態 {len(double_patterns)} 個，點擊展開）", expanded=bool(granville_results or double_patterns)):
+        st.markdown("#### 🧭 葛蘭碧法則位階偵測（八條：①②③④買進・⑤⑥⑦賣出・⑧警示，僅附加標註）")
+        if not granville_results:
+            st.caption("目前未觸發任何葛蘭碧法則。")
+        if granville_results:
+            for sig in granville_results:
+                sig_border = sig.get("color", "#38bdf8")
+                st.markdown(
+                    f"""
+                    <div style="background-color: #1e293b; border-left: 5px solid {sig_border}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 10px 14px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                        <span style="color: {sig_border}; font-weight: 800; font-size: 15px; display: block; margin-bottom: 4px;">
+                            {sig['badge']}
+                        </span>
+                        <p style="color: #e2e8f0; margin: 0; font-size: 13.5px; line-height: 1.55;">
+                            {sig['detail']}
+                        </p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+        # ==============================================================================
+        # 型態反轉偵測卡片（葛蘭碧卡片下方，純顯示輔助、非買賣訊號）
+        st.markdown("#### 📐 型態反轉偵測（雙重頂 M頂 ／ 雙重底 W底，僅供參考）")
+        st.caption(
+            "白話看：M頂＝漲高後兩次衝不過同一個高點，跌破頸線是偏空警示；"
+            "W底＝跌深後兩次跌不破同一個低點，帶量站上頸線是偏多機會。\n"
+            "頸線是關鍵分界，目標價只是等距測幅、僅供參考；未突破／跌破頸線前，都只是觀察，不是買賣訊號。"
+        )
+        if not double_patterns:
+            st.caption("目前近 60 日 K 線未偵測到成形中之 M 頂或 W 底反轉型態。")
+        for dp in double_patterns:
+            dp_label = "底① / 底②" if dp["type"] == "W_BOTTOM" else "頂① / 頂②"
             st.markdown(
                 f"""
-                <div style="background-color: #1e293b; border-left: 5px solid {sig_border}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 10px 14px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
-                    <span style="color: {sig_border}; font-weight: 800; font-size: 15px; display: block; margin-bottom: 4px;">
-                        {sig['badge']}
-                    </span>
-                    <p style="color: #e2e8f0; margin: 0; font-size: 13.5px; line-height: 1.55;">
-                        {sig['detail']}
-                    </p>
+                <div style="background-color: #1e293b; border-left: 5px solid {dp['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                    <span style="color: {dp['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{dp['badge']}</span>
+                    <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                        • <b>{dp_label}</b>：{dp['p1']} 元 ／ {dp['p2']} 元<br>
+                        • <b>頸線位置</b>：{dp['neckline']} 元 ｜ <b>等距目標價</b>：{dp['target']} 元<br>
+                        • <b>量能確認</b>：{dp['vol_note']}<br>
+                        • <b>型態解讀</b>：{dp['detail']}<br>
+                        • <i>型態偵測為顯示輔助，未經回測驗證，非買賣訊號。</i>
+                    </div>
                 </div>
                 """,
-                unsafe_allow_html=True
+                unsafe_allow_html=True,
             )
-    # ==============================================================================
-    # 型態反轉偵測卡片（葛蘭碧卡片下方，純顯示輔助、非買賣訊號）
-    st.markdown("#### 📐 型態反轉偵測（雙重頂 M頂 ／ 雙重底 W底，僅供參考）")
-    st.caption(
-        "白話看：M頂＝漲高後兩次衝不過同一個高點，跌破頸線是偏空警示；"
-        "W底＝跌深後兩次跌不破同一個低點，帶量站上頸線是偏多機會。\n"
-        "頸線是關鍵分界，目標價只是等距測幅、僅供參考；未突破／跌破頸線前，都只是觀察，不是買賣訊號。"
-    )
-    if not double_patterns:
-        st.caption("目前近 60 日 K 線未偵測到成形中之 M 頂或 W 底反轉型態。")
-    for dp in double_patterns:
-        dp_label = "底① / 底②" if dp["type"] == "W_BOTTOM" else "頂① / 頂②"
-        st.markdown(
-            f"""
-            <div style="background-color: #1e293b; border-left: 5px solid {dp['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
-                <span style="color: {dp['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{dp['badge']}</span>
-                <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
-                    • <b>{dp_label}</b>：{dp['p1']} 元 ／ {dp['p2']} 元<br>
-                    • <b>頸線位置</b>：{dp['neckline']} 元 ｜ <b>等距目標價</b>：{dp['target']} 元<br>
-                    • <b>量能確認</b>：{dp['vol_note']}<br>
-                    • <b>型態解讀</b>：{dp['detail']}<br>
-                    • <i>型態偵測為顯示輔助，未經回測驗證，非買賣訊號。</i>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
     # 🌟 【第 3 層：全寬深度決策戰情室】
     # ==============================================================================
     st.divider()
