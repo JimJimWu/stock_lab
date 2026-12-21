@@ -77,7 +77,7 @@ def _ensure_fresh_local_module(_name):
     return _module
 
 
-for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation", "finmind_data"):
+for _local_module in ("tw_time", "signals", "backtest_core", "cloud_sync", "signal_log", "perf_cache", "version", "ticker_map", "data_layer", "validation", "finmind_data", "ai_cache"):
     _ensure_fresh_local_module(_local_module)
 del _local_module
 
@@ -116,6 +116,7 @@ from backtest_core import (
 )
 from validation import walk_forward_validation
 from finmind_data import fetch_institutional
+from ai_cache import encyclopedia_fresh, report_fingerprint, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -477,26 +478,16 @@ def generate_ai_insights(company_name, summary):
     """
     source_url = f"https://www.google.com/search?q=台股+{ticker}+{pure_name}+產業分析"
 
-    try:
-        available_models = [
-            m.name.replace("models/", "") 
-            for m in genai.list_models() 
-            if 'generateContent' in m.supported_generation_methods
-        ]
-    except Exception:
-        available_models = ['gemini-2.5-flash']
-
-    priorities = ['gemini-2.5-flash', 'gemini-1.5-pro', 'gemini-pro']
-    run_list = [m for m in priorities if m in available_models]
-    if not run_list:
-        run_list = available_models[:3]
+    # 省額度：先直接試 flash，不每次 list_models（多一次 API 呼叫）；
+    # 只有模型不存在（404）才列清單找替代。
+    run_list = ['gemini-2.5-flash']
 
     last_err = ""
     for model_name in run_list:
         try:
             model = genai.GenerativeModel(
                 model_name=model_name,
-                generation_config={"response_mime_type": "application/json"}
+                generation_config={"response_mime_type": "application/json", "max_output_tokens": 800, "temperature": 0.2}
             )
             response = model.generate_content(prompt)
             text = response.text.strip()
@@ -508,6 +499,13 @@ def generate_ai_insights(company_name, summary):
             last_err = str(e)
             if "429" in last_err or "quota" in last_err.lower():
                 continue
+            if ("404" in last_err or "not found" in last_err.lower()) and len(run_list) == 1:
+                try:
+                    run_list += [m.name.replace("models/", "") for m in genai.list_models()
+                                 if 'generateContent' in m.supported_generation_methods][:2]
+                    continue
+                except Exception:
+                    pass
             break
 
     return {
@@ -664,6 +662,9 @@ INDUSTRY_DB = st.session_state['INDUSTRY_DB']
 def auto_update_industry_db(sid):
     sid = str(sid).strip()
     _, db = load_cloud_master_data()
+    # 省 token：今天已更新過的百科直接重用，不再呼叫 AI
+    if encyclopedia_fresh(db.get(sid), today_tw().isoformat()):
+        return True, "今日已更新，未消耗 AI 額度"
     
     current_dict = st.session_state.get('STOCK_DICT', STOCK_DICT)
     company_name = current_dict.get(sid, f"台股代號 {sid}")
@@ -3030,9 +3031,19 @@ if df is not None and not df.empty:
     with st.expander(f"🧠 AI 戰略官決策（{_ai_summary}・已儲存 {len(_ai_archive)} 檔，點擊展開）", expanded=False):
         # 2. 觸發生成新報告按鈕
         if st.button("🧠 召喚黑馬 AI 戰略官：產出今日買賣決策報告 (消耗 1 次額度)", use_container_width=True):
-            with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
+            _fp = report_fingerprint(display_name, today_tw().isoformat(), {
+                "price": current_price, "ma20": ma20_val, "bias20": bias_20,
+                "rsi": rsi_val, "vol_ratio": round(vol_ratio, 2),
+                "support": weighted_support, "rr": rr_ratio,
+                "flow": chip_results['net_buy_5d'], "gm": fin_trend['latest_gm']})
+            if should_reuse(st.session_state["ai_reports_archive"].get(display_name), _fp):
+                st.toast("♻️ 輸入未實質變化，重用今日報告，未消耗額度")
+            else:
+              with st.spinner("🤖 黑馬戰略官正在綜合【技術乖離 + 量能流向 + 跨年毛利】進行深度推演..."):
                 try:
-                    ai_model = genai.GenerativeModel("gemini-2.5-flash")
+                    ai_model = genai.GenerativeModel(
+                        "gemini-2.5-flash",
+                        generation_config={"max_output_tokens": 500, "temperature": 0.2})
                     inst_hold_val = a_data.get('法人持股', 0) if a_data else 0
                     ann_gm_text = " ➔ ".join([f"{k[-2:]}年:{v}%" for k, v in fin_trend["annual_gm_dict"].items()]) if fin_trend["annual_gm_dict"] else f"最新: {fin_trend['latest_gm']}"
                 
@@ -3059,7 +3070,7 @@ if df is not None and not df.empty:
                         "stock": display_name,
                         "price": current_price,
                         "timestamp": tw_time,
-                        "content": ai_resp.text
+                        "content": ai_resp.text, "fingerprint": _fp
                     }
                     st.session_state["ai_reports_archive"][display_name] = report_entry
                 
