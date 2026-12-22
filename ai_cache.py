@@ -7,6 +7,72 @@
 """
 import hashlib
 import json
+import re
+
+
+def _scan_json_state(text):
+    """回傳 (未閉合括號堆疊, 是否在字串內)。"""
+    stack, in_str, esc = [], False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+    return stack, in_str
+
+
+def parse_ai_json(text):
+    """解析 AI 回傳 JSON；截斷時修補尾端保留可解析欄位，修不好回 None。
+
+    百科多欄位 JSON 若被 max_output_tokens 截斷，常停在字串中途或
+    逗號/冒號後。修補：關閉未閉合字串、移除懸空的 key/逗號/冒號、
+    補齊括號。只接受 dict 結果，避免壞資料寫入百科。
+    """
+    if not text or not str(text).strip():
+        return None
+    s = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(text).strip(),
+               flags=re.IGNORECASE)
+    start = s.find("{")
+    if start < 0:
+        return None
+    s = s[start:]
+    for _ in range(12):
+        try:
+            obj = json.loads(s)
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            pass
+        stack, in_str = _scan_json_state(s)
+        if in_str:
+            s = s.rstrip("\\") + '"'
+            continue
+        trimmed = s.rstrip()
+        # 懸空 key（截斷在 "key" 或 "key": 之後）整段移除；
+        # 僅限物件情境，陣列元素（如 competitors）要保留
+        m = re.search(r',\s*"[^"]*"\s*:?\s*$', trimmed) \
+            if stack and stack[-1] == "{" else None
+        if m:
+            s = trimmed[:m.start()]
+            continue
+        if trimmed.endswith((",", ":")):
+            s = trimmed[:-1]
+            continue
+        if stack:
+            s = trimmed + "".join("}" if c == "{" else "]"
+                                  for c in reversed(stack))
+            continue
+        return None
+    return None
 
 
 def _coarsen(value):

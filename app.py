@@ -116,7 +116,7 @@ from backtest_core import (
 )
 from validation import walk_forward_validation
 from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
-from ai_cache import encyclopedia_fresh, encyclopedia_guard, report_fingerprint, rule_template_report, should_reuse
+from ai_cache import encyclopedia_fresh, encyclopedia_guard, parse_ai_json, report_fingerprint, rule_template_report, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -498,12 +498,13 @@ def generate_ai_insights(company_name, summary):
         try:
             model = genai.GenerativeModel(
                 model_name=model_name,
-                generation_config={"response_mime_type": "application/json", "max_output_tokens": 800, "temperature": 0.2}
+                # 百科多欄位 JSON 需足夠輸出空間，800 tokens 易截斷（2026-12-22 2308 失敗）
+                generation_config={"response_mime_type": "application/json", "max_output_tokens": 2048, "temperature": 0.2}
             )
             response = model.generate_content(prompt)
-            text = response.text.strip()
-            text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.IGNORECASE)
-            ai_dict = json.loads(text)
+            ai_dict = parse_ai_json(response.text)
+            if ai_dict is None:
+                raise ValueError("AI 百科 JSON 解析失敗（內容截斷或格式錯誤），已取消寫入")
             ai_dict['source_url'] = source_url
             return ai_dict
         except Exception as e:
