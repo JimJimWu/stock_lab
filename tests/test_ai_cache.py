@@ -59,3 +59,30 @@ class TestGuardAndTemplate(unittest.TestCase):
         self.assertIn("規則模板", t); self.assertIn("積極買進", t)
         hot = rule_template_report("X", 100, 3, 90, 12, 80, 2, 85, 1, "", "")
         self.assertIn("觀望勿追", hot)
+
+
+class TestParseAiJson(unittest.TestCase):
+    def test_normal_and_fenced(self):
+        from ai_cache import parse_ai_json
+        self.assertEqual(parse_ai_json('{"a": "甲", "competitors": ["乙"]}'),
+                         {"a": "甲", "competitors": ["乙"]})
+        self.assertEqual(parse_ai_json('```json\n{"a": 1}\n```'), {"a": 1})
+
+    def test_truncated_mid_string_keeps_fields(self):
+        from ai_cache import parse_ai_json
+        obj = parse_ai_json('{"company_brief": "台達電電源供應器龍頭", "drivers": "AI 伺服器需求成')
+        self.assertEqual(obj["company_brief"], "台達電電源供應器龍頭")
+        self.assertIn("AI 伺服器", obj["drivers"])
+
+    def test_truncated_list_and_dangling_key(self):
+        from ai_cache import parse_ai_json
+        self.assertEqual(parse_ai_json('{"a": "x", "competitors": ["甲", "乙'),
+                         {"a": "x", "competitors": ["甲", "乙"]})
+        self.assertEqual(parse_ai_json('{"a": "x", "drivers":'), {"a": "x"})
+        self.assertEqual(parse_ai_json('{"a": "x",'), {"a": "x"})
+
+    def test_unrepairable_returns_none(self):
+        from ai_cache import parse_ai_json
+        self.assertIsNone(parse_ai_json(""))
+        self.assertIsNone(parse_ai_json("完全不是 JSON"))
+        self.assertIsNone(parse_ai_json("[1, 2, 3]"))
