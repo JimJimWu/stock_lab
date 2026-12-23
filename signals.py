@@ -415,6 +415,22 @@ def granville_annotation(df_kline):
     return "同時符合葛蘭碧" + "".join(s["num"] for s in hits)
 
 
+def _recent_breakout_volume(closes, vols, neckline, after_idx=0, days=30):
+    """型態完成後曾帶量（量比 >= 1.15）收上頸線，且其後未跌回。
+
+    突破確立不只看今日量：突破後停留在頸線上方、量能回正常，
+    不應翻回蓄勢（W底與圓弧底共用同一口徑）。量能日須在型態
+    完成（after_idx）之後，型態前的帶量高價日不算；帶量假突破
+    後跌回頸線下、再無量站回，也不算確立。
+    """
+    for i in range(max(5, after_idx, len(closes) - days), len(closes)):
+        base = sum(vols[i - 5:i]) / 5
+        if (closes[i] > neckline and base > 0 and vols[i] >= base * 1.15
+                and all(c > neckline * 0.995 for c in closes[i:])):
+            return True
+    return False
+
+
 # ==============================================================================
 # 📐 型態反轉偵測：雙重頂 (M頂) / 雙重底 (W底)（純顯示輔助，非買賣訊號）
 # ==============================================================================
@@ -494,9 +510,6 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035, min_trend_pct
                 continue
             if not (neckline * 0.97 <= curr_close <= neckline * 1.08):
                 continue
-            if curr_close > neckline * 1.03 and not is_vol_burst:
-                continue  # 無量站上頸線 3% 以上不算蓄勢、也不算確立
-                continue
             if vol_around(i2) >= vol_around(i1):  # 第二底 3 日均量須小於第一底
                 continue
             score = i2 + height / max(base_low, 1e-6) * 100
@@ -506,11 +519,11 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035, min_trend_pct
         _, i1, v1, i2, v2, neckline, height = best_w
         target = round(neckline + height, 2)
         neck_r = round(neckline, 2)
-        confirmed = curr_close > neckline and is_vol_burst  # 硬性量比 >= 1.15 才算突破確立
+        confirmed = curr_close > neckline and _recent_breakout_volume(closes, vols, neckline, after_idx=i2)
         shrink_note = "第二底量縮，賣壓衰竭"
         if confirmed:
             badge, color, status = "🔥 雙重底 (W底) 突破確立", "#00E676", "CONFIRMED"
-            vol_note = f"突破放量（量比 {vol_ratio}x），確認度較高"
+            vol_note = f"近 30 日曾帶量站上頸線（今日量比 {vol_ratio}x），確認度較高"
         else:
             badge, color, status = "👀 雙重底 (W底) 蓄勢挑戰頸線", "#38BDF8", "FORMING"
             vol_note = (f"已站上頸線但量比 {vol_ratio}x 未達 1.15，無量突破只算蓄勢，留意假突破"
@@ -590,3 +603,229 @@ def detect_double_pattern(df_kline, lookback=60, tolerance=0.035):
     """相容單一回傳：取最優先型態，無型態回 None。"""
     hits = detect_double_patterns(df_kline, lookback=lookback, tolerance=tolerance)
     return hits[0] if hits else None
+
+
+# ==============================================================================
+# 🥣 型態反轉偵測：圓弧頂 (碗形頂) / 圓弧底 (碗形底)（純顯示輔助，非買賣訊號）
+# ==============================================================================
+def detect_rounded_patterns(df_kline, lookback=120, min_depth_pct=0.06,
+                            min_trend_pct=0.08):
+    """偵測圓弧底 / 圓弧頂，回傳 list[dict]（可能同時有兩種型態）。
+
+    純顯示輔助：不參與主訊號、評分、Top3、推播或回測。
+    嚴格濾網（取教材確認重點中的型態完整、收盤突破、成交量三項）：
+    弧長 >= 30 根、前段趨勢（前段起點段均價到左緣）>= 8%、弧深 >= 6%、左右兩半分段均價單調
+    漸進（非急 V）、弧內逆向反彈 <= 弧深 35%（擋 W底/M頂 的中間峰谷）、
+    弧中點明顯低於弦線（曲率驗證，擋線性 V 形）、中心量縮於左緣、
+    現價須在頸線附近；圓弧底近 30 日曾帶量（量比 >= 1.15）站上頸線且未跌回頸線下 0.5% 以上才算確立，
+    圓弧頂跌破頸線警示（量能只註記不硬擋，與 M頂 一致）。
+    本模組維持零 import，純 python 實作。
+    """
+    if df_kline is None or len(df_kline) < 60:
+        return []
+    try:
+        sub = df_kline.tail(lookback)
+        closes = [float(x) for x in sub["Close"].tolist()]
+        vols = [float(x) for x in sub["Volume"].tolist()]
+    except Exception:
+        return []
+    n = len(closes)
+    if n < 60 or closes[-1] <= 0:
+        return []
+    curr_close = closes[-1]
+    prev5 = vols[-6:-1]
+    vol_base = sum(prev5) / len(prev5) if prev5 else 0
+    vol_ratio = round(vols[-1] / vol_base, 2) if vol_base > 0 else 1.0
+    is_vol_burst = vol_ratio >= 1.15
+
+    # 5 日置中平滑，降噪但不位移弧底/弧頂位置
+    smooth = []
+    for i in range(n):
+        seg = closes[max(0, i - 2):i + 3]
+        smooth.append(sum(seg) / len(seg))
+
+    def seg_avg(vals, lo, hi):  # [lo, hi) 平均
+        seg = vals[lo:hi]
+        return sum(seg) / len(seg) if seg else 0.0
+
+    results = []
+    # z 座標統一成「碗形」：圓弧底 z=收盤；圓弧頂 z=-收盤（弧頂變弧底）
+    for is_bottom in (True, False):
+        z = smooth if is_bottom else [-c for c in smooth]
+        candidates = []
+        for b in range(n - 21, n):  # 右緣須在最近 20 根內，型態還新鮮
+            for a in range(20, b - 29):  # 弧長 >= 30，且左緣前須有完整 20 根前段趨勢
+                rim_z = z[a]
+                neckline = rim_z if is_bottom else -rim_z
+                if neckline <= 0:
+                    continue
+                # 現價與右緣價都須在頸線附近（同雙重型態的距離門檻）
+                for m in range(a + 12, b - 11):
+                    frac = (m - a) / (b - a)
+                    if not (0.35 <= frac <= 0.65):
+                        continue
+                    trough_z = z[m]
+                    depth = rim_z - trough_z
+                    if depth / neckline < min_depth_pct:
+                        continue
+                    if trough_z > min(z[a:b + 1]) + 0.01 * depth:
+                        continue  # 弧心須是整段最低（z 座標）
+                    # 左右緣對稱：右緣平滑價須回到左緣頸線附近（±5%）
+                    if abs(z[b] - rim_z) / neckline > 0.05:
+                        continue
+                    # 左緣錨定：進弧斜率不可已明顯放緩（放緩是弧內特徵），
+                    # 避免把弧內斜坡誤認左緣、生出假頸線
+                    if a >= 10:
+                        slope_before = (z[a] - z[a - 10]) / 10
+                        slope_after = (z[a + 10] - z[a]) / 10
+                        # 進弧前須是同方向趨勢（z 下降），反彈進弧不算；
+                        # 斜率不可已明顯放緩（放緩是弧內特徵）
+                        if slope_before >= 0 or slope_after / slope_before < 0.55:
+                            continue
+                    # 左緣不得比近 3 日 prior 平滑價低太多（滑進弧內
+                    # 壓低頸線、灌水前段趨勢的防線）
+                    if a >= 3 and rim_z < max(z[a - 3:a]) - max(0.025 * neckline, 0.18 * depth, 3.5 * abs((z[a] - z[a - 10]) / 10)):
+                        continue
+                    # 前段趨勢須大致單調（分段均價遞減），急跌反彈不算趨勢
+                    p1 = seg_avg(z, a - 20, a - 13)
+                    p2 = seg_avg(z, a - 13, a - 6)
+                    p3 = seg_avg(z, a - 6, a + 1)
+                    if not (p1 - p2 >= 0.015 * neckline
+                            and p2 - p3 >= 0.015 * neckline):
+                        continue
+                    # 兩半分段均價單調漸進：左半三段遞減、右半三段遞增
+                    def thirds(lo, hi):
+                        step = max((hi - lo) // 3, 1)
+                        return (seg_avg(z, lo, lo + step),
+                                seg_avg(z, lo + step, lo + 2 * step),
+                                seg_avg(z, lo + 2 * step, hi + 1))
+                    l1, l2, l3 = thirds(a, m)
+                    r1, r2, r3 = thirds(m, b)
+                    if not (l1 - l2 >= 0.08 * depth and l2 - l3 >= 0.08 * depth):
+                        continue
+                    if not (r2 - r1 >= 0.08 * depth and r3 - r2 >= 0.08 * depth):
+                        continue
+                    # 曲率：兩半中點須明顯低於弦線（線性 V 形在此被擋）
+                    mid_l = z[a + (m - a) // 2]
+                    mid_r = z[m + (b - m) // 2]
+                    if mid_l > (rim_z + trough_z) / 2 - 0.10 * depth:
+                        continue
+                    if mid_r > (trough_z + z[b]) / 2 - 0.10 * depth:
+                        continue
+                    # 逆向反彈上限：左半反彈、右半拉回都 <= 弧深 35%
+                    run_min, max_rebound = z[a], 0.0
+                    for i in range(a, m + 1):
+                        run_min = min(run_min, z[i])
+                        max_rebound = max(max_rebound, z[i] - run_min)
+                    run_max, max_pullback = z[m], 0.0
+                    for i in range(m, b + 1):
+                        run_max = max(run_max, z[i])
+                        max_pullback = max(max_pullback, run_max - z[i])
+                    if max_rebound > 0.35 * depth or max_pullback > 0.35 * depth:
+                        continue
+                    # 中心量縮：弧心附近均量須小於左緣均量
+                    vol_center = seg_avg(vols, max(0, m - 3), m + 4)
+                    vol_left = seg_avg(vols, a, a + 7)
+                    if vol_left <= 0 or vol_center >= vol_left * 0.95:
+                        continue
+                    # 拋物線擬合殘差：選形狀最像弧者，而非最長最深者
+                    # （避免把前段趨勢也算進弧裡、頸線被拉偏）
+                    sq, cnt = 0.0, 0
+                    for i in range(a, b + 1, 3):
+                        denom = (m - a) if i <= m else (b - m)
+                        pred = trough_z + depth * ((i - m) / max(denom, 1)) ** 2
+                        sq += (z[i] - pred) ** 2
+                        cnt += 1
+                    resid_ratio = (sq / max(cnt, 1)) ** 0.5 / depth
+                    if resid_ratio > 0.15:
+                        continue
+                    # 前段線性擬合殘差：左緣須是趨勢段與弧的交界，
+                    # 滑進弧內的候選前段含曲率、殘差明顯較大
+                    seg = z[a - 20:a + 1]
+                    xs = list(range(len(seg)))
+                    mx = sum(xs) / len(xs)
+                    my = sum(seg) / len(seg)
+                    denom = sum((x - mx) ** 2 for x in xs)
+                    slope = (sum((x - mx) * (y - my) for x, y in zip(xs, seg))
+                             / denom) if denom else 0
+                    inter = my - slope * mx
+                    # 穩健殘差：剔除最大 3 個平方殘差，單根尖峰
+                    # 不應把真交界評分打爛、逼出滑移假左緣
+                    sq = sorted((y - (inter + slope * x)) ** 2
+                                for x, y in zip(xs, seg))
+                    prior_resid = (sum(sq[:-3]) / max(len(sq) - 3, 1)) ** 0.5
+                    sb = (z[a] - z[a - 10]) / 10
+                    sa = (z[a + 10] - z[a]) / 10
+                    kink = abs(sa / sb - 1) if sb else 0
+                    score = (-resid_ratio * 1000 - prior_resid / neckline * 2000
+                             + (b - a) * 0.5 + kink * 30
+                             - max(0, (b - a) - 60) * 2)
+                    candidates.append((score, a, m, b, neckline, depth, z[b], trough_z))
+        if not candidates:
+            continue
+        # 分數接近的候選取最早左緣：交界在趨勢段末端，
+        # 不取滑進弧內、擬合略好的子弧
+        top_score = max(c[0] for c in candidates)
+        best = min((c for c in candidates if c[0] >= top_score - 20),
+                   key=lambda c: (c[1], -c[0]))
+        _, a, m, b, neckline, depth, right_z, trough_z = best
+        # 交界候選定案後才驗前段趨勢與現價距離：趨勢不足或現價
+        # 不在頸線附近就整體不報，不退而求其次選滑移的假左緣
+        if (seg_avg(z, a - 20, a - 15) - z[a]) / neckline < min_trend_pct:
+            continue
+        lo_r, hi_r = (0.97, 1.10) if is_bottom else (0.90, 1.03)
+        if not (lo_r <= curr_close / neckline <= hi_r):
+            continue
+        # 頸線取左右緣較高肩（z 座標），避免左緣滑進弧內壓低頸線
+        neck_z = max(z[a], right_z) if abs(right_z - z[a]) / neckline <= 0.015 else z[a]
+        neckline = neck_z if is_bottom else -neck_z
+        depth = neck_z - trough_z
+        neck_r = round(neckline, 2)
+        arc_price = round(smooth[m], 2)
+        bars = b - a
+        depth_pct = round(depth / neckline * 100, 1)
+        if is_bottom:
+            target = round(neckline + depth, 2)
+            confirmed = curr_close > neckline and _recent_breakout_volume(closes, vols, neckline, after_idx=max(b - 2, 0))
+            if confirmed:
+                badge, color, status = "🔥 圓弧底 (碗形底) 突破確立", "#00E676", "CONFIRMED"
+                vol_note = f"近 30 日曾帶量站上頸線（今日量比 {vol_ratio}x）；弧心量縮"
+            else:
+                badge, color, status = "👀 圓弧底 (碗形底) 蓄勢挑戰頸線", "#38BDF8", "FORMING"
+                vol_note = (f"已站上頸線但量比 {vol_ratio}x 未達 1.15，無量突破只算蓄勢，留意假突破"
+                            if curr_close > neckline else
+                            f"目前量比 {vol_ratio}x（待帶量突破 {neck_r} 元確認）；弧心量縮")
+            detail = (f"左緣 {neck_r} 元、弧底 {arc_price} 元，{bars} 根 K 線緩跌緩升成碗形"
+                      f"（弧深 {depth_pct}%），"
+                      + (f"已帶量站上頸線，等距目標價上看 {target} 元。"
+                         if confirmed else
+                         f"逼近頸線壓力 {neck_r} 元，有效突破後等距目標 {target} 元。"))
+            rtype = "ROUNDED_BOTTOM"
+        else:
+            target = round(max(neckline - depth, 0.01), 2)
+            confirmed = curr_close < neckline
+            if confirmed:
+                badge, color, status = "⚠️ 圓弧頂 (碗形頂) 跌破頸線警示", "#EF4444", "CONFIRMED"
+                vol_note = (f"跌破放量（量比 {vol_ratio}x，賣壓沉重）；弧心量縮"
+                            if is_vol_burst else
+                            f"目前量比 {vol_ratio}x（觀察是否迅速站回）；弧心量縮")
+            else:
+                badge, color, status = "🟠 圓弧頂 (碗形頂) 回測頸線警戒", "#F59E0B", "FORMING"
+                vol_note = f"目前量比 {vol_ratio}x（緊盯 {neck_r} 元支撐防守）；弧心量縮"
+            detail = (f"左緣 {neck_r} 元、弧頂 {arc_price} 元，{bars} 根 K 線緩升緩跌成倒碗形"
+                      f"（弧高 {depth_pct}%），"
+                      + (f"已跌破頸線，等距下跌測幅約 {target} 元。"
+                         if confirmed else
+                         f"回測頸線支撐 {neck_r} 元，若有效跌破測幅下看 {target} 元。"))
+            rtype = "ROUNDED_TOP"
+        results.append({
+            "type": rtype, "status": status, "badge": badge, "color": color,
+            "neckline": neck_r, "target": target,
+            "p1": neck_r, "p2": arc_price, "vol_ratio": vol_ratio,
+            "vol_note": vol_note, "detail": detail,
+            "_dist": abs(curr_close - neckline) / neckline,
+        })
+    results.sort(key=lambda r: (0 if r["status"] == "CONFIRMED" else 1, r["_dist"]))
+    for r in results:
+        r.pop("_dist", None)
+    return results
