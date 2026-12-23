@@ -96,6 +96,7 @@ from signals import (
     decide_signal,
     detect_divergence,
     detect_double_patterns,
+    detect_rounded_patterns,
     detect_granville_signals,
     granville_annotation,
     flow_score,
@@ -2349,7 +2350,7 @@ if df is not None and not df.empty:
     # ==============================================================================
     # 🌟 【第 2 層：核心交易雙屏對齊】
     # ==============================================================================
-    double_patterns = []  # 型態偵測（純顯示輔助），先初始化避免無資料分支 NameError
+    pattern_hits = []  # 型態偵測（純顯示輔助），先初始化避免無資料分支 NameError
     col_chart, col_telemetry = st.columns([2.6, 1.4])
     
     with col_chart:
@@ -2439,14 +2440,18 @@ if df is not None and not df.empty:
             row=1, col=1
         )
 
-        # 型態反轉偵測（W底/M頂，純顯示輔助、非買賣訊號）：畫頸線與等距目標價
-        double_patterns = detect_double_patterns(df)
-        for dp in double_patterns:
-            dp_is_w = dp["type"] == "W_BOTTOM"
+        # 型態反轉偵測（W底/M頂＋圓弧底/頂，純顯示輔助、非買賣訊號）：畫頸線與等距目標價
+        pattern_hits = detect_double_patterns(df) + detect_rounded_patterns(df)
+        pattern_hits.sort(key=lambda r: 0 if r["status"] == "CONFIRMED" else 1)
+        _pattern_labels = {"W_BOTTOM": "W底", "M_TOP": "M頂",
+                           "ROUNDED_BOTTOM": "圓弧底", "ROUNDED_TOP": "圓弧頂"}
+        for dp in pattern_hits:
+            dp_is_w = dp["type"] in ("W_BOTTOM", "ROUNDED_BOTTOM")
+            dp_label = _pattern_labels.get(dp["type"], "型態")
             dp_color = "#00E676" if dp_is_w else "#EF4444"
             fig.add_hline(
                 y=dp["neckline"], line_dash="dash", line_color="#06B6D4", line_width=1.6,
-                annotation_text=f" 📐 {'W底' if dp_is_w else 'M頂'}頸線 {dp['neckline']} ",
+                annotation_text=f" 📐 {dp_label}頸線 {dp['neckline']} ",
                 annotation_position="top right",
                 annotation_font=dict(color="#CFFAFE", size=11),
                 annotation_bgcolor="rgba(8, 51, 68, 0.88)",
@@ -2455,7 +2460,7 @@ if df is not None and not df.empty:
             )
             fig.add_hline(
                 y=dp["target"], line_dash="dot", line_color=dp_color, line_width=1.6,
-                annotation_text=f" {'🎯 W底目標' if dp_is_w else '⚠️ M頂測幅'} {dp['target']} ",
+                annotation_text=f" {'🎯' if dp_is_w else '⚠️'} {dp_label}{'目標' if dp_is_w else '測幅'} {dp['target']} ",
                 annotation_position="top right" if dp_is_w else "bottom right",
                 annotation_font=dict(color="#FFFFFF", size=11),
                 annotation_bgcolor="rgba(15, 23, 42, 0.88)",
@@ -2673,7 +2678,7 @@ if df is not None and not df.empty:
     granville_results = detect_granville_signals(df)
 
     # 2. 若有符合的葛蘭碧法則，以精美 Dark Mode 徽章卡片呈現
-    with st.expander(f"🧭 葛蘭碧＋📐 型態偵測（葛蘭碧 {len(granville_results)} 條・型態 {len(double_patterns)} 個，點擊展開）", expanded=bool(granville_results or double_patterns)):
+    with st.expander(f"🧭 葛蘭碧＋📐 型態偵測（葛蘭碧 {len(granville_results)} 條・型態 {len(pattern_hits)} 個，點擊展開）", expanded=bool(granville_results or pattern_hits)):
         st.markdown("#### 🧭 葛蘭碧法則位階偵測（八條：①②③④買進・⑤⑥⑦賣出・⑧警示，僅附加標註）")
         if not granville_results:
             st.caption("目前未觸發任何葛蘭碧法則。")
@@ -2695,16 +2700,20 @@ if df is not None and not df.empty:
                 )
         # ==============================================================================
         # 型態反轉偵測卡片（葛蘭碧卡片下方，純顯示輔助、非買賣訊號）
-        st.markdown("#### 📐 型態反轉偵測（雙重頂 M頂 ／ 雙重底 W底，僅供參考）")
+        st.markdown("#### 📐 型態反轉偵測（M頂／W底／圓弧頂／圓弧底，僅供參考）")
         st.caption(
             "白話看：M頂＝漲高後兩次衝不過同一個高點，跌破頸線是偏空警示；"
-            "W底＝跌深後兩次跌不破同一個低點，帶量站上頸線是偏多機會。\n"
+            "W底＝跌深後兩次跌不破同一個低點，帶量站上頸線是偏多機會；"
+            "圓弧頂＝高檔慢慢彎成倒碗、買方力道漸弱，跌破頸線偏空；"
+            "圓弧底＝低檔慢慢彎成碗、賣壓漸退，帶量站上頸線偏多。\n"
             "頸線是關鍵分界，目標價只是等距測幅、僅供參考；未突破／跌破頸線前，都只是觀察，不是買賣訊號。"
         )
-        if not double_patterns:
-            st.caption("目前近 60 日 K 線未偵測到成形中之 M 頂或 W 底反轉型態。")
-        for dp in double_patterns:
-            dp_label = "底① / 底②" if dp["type"] == "W_BOTTOM" else "頂① / 頂②"
+        if not pattern_hits:
+            st.caption("目前未偵測到成形中之反轉型態（M頂／W底看近 60 日、圓弧頂／圓弧底看近 120 日）。")
+        for dp in pattern_hits:
+            dp_label = {"W_BOTTOM": "底① / 底②", "M_TOP": "頂① / 頂②",
+                        "ROUNDED_BOTTOM": "左緣（頸線）/ 弧底",
+                        "ROUNDED_TOP": "左緣（頸線）/ 弧頂"}.get(dp["type"], "型態點")
             st.markdown(
                 f"""
                 <div style="background-color: #1e293b; border-left: 5px solid {dp['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
