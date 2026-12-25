@@ -574,7 +574,7 @@ def scan_and_notify(
             {
                 "name": "📊 技術與成交量能",
                 "value": (
-                    f"RSI 指標：`{round(last['RSI'], 2)}`\n成交量比：`{round(vol_ratio, 2)}x`"
+                    f"RSI 指標：`{round(last['RSI'], 1)}`\n成交量比：`{round(vol_ratio, 2)}x`"
                     f" (`{round(today_volume, 1)}`張/`{round(vol_ma5, 1)}`張)"
                 ),
                 "inline": True,
