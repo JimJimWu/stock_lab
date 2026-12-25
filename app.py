@@ -39,16 +39,16 @@ st.markdown("""<style>
 }
 </style>""", unsafe_allow_html=True)
 
-# --- 背景自動刷新設定 ---
-# 每 300,000 毫秒 (即 5 分鐘) 自動觸發一次 st.rerun()
-# 這會強迫網頁重新抓取最新的 Yahoo 股市數據與籌碼，但不會觸發 AI
-count = st_autorefresh(interval=300000, key="f5_refresh")
+# 背景自動刷新改在 tw_time 匯入後設定（見下方全域時間判定處）：
+# 盤中每 5 分鐘刷新，休市不重複刷新、只在下個開盤醒來一次。
 
 # 安全讀取邏輯：優先讀取 Secrets，若無則報錯
 GEMINI_API_KEY = st.secrets.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
 
 if not GEMINI_API_KEY:
     st.error("❌ 偵測不到 API 金鑰！請至 Streamlit Cloud Secrets 設定 'GEMINI_API_KEY'")
+    # 錯誤狀態保留 5 分鐘自動重試（Secrets 補好後不用手動重新整理）
+    st_autorefresh(interval=300000, key="f5_refresh_error_retry")
     st.stop()
 else:
     genai.configure(api_key=GEMINI_API_KEY)
@@ -99,6 +99,7 @@ del _local_module
 
 from tw_time import (
     apply_ohlcv_row,
+    autorefresh_interval_ms,
     cache_ttl_seconds,
     decide_kline_action,
     has_opened_today,
@@ -204,6 +205,12 @@ def get_finmind_month_revenue(clean_sid):
 now = now_tw()
 is_weekday = now.weekday() < 5
 is_trading_hours = _is_trading_hours_tw(now)
+
+# --- 背景自動刷新 ---
+# 盤中每 5 分鐘觸發 rerun 抓最新數據（不觸發 AI）；休市（盤前／盤後／
+# 週末／TWSE 假日）不重複刷新避免畫面閃爍，只排一次在下個交易日
+# 09:00 醒來，之後自動回到盤中節奏。
+count = st_autorefresh(interval=autorefresh_interval_ms(now), key="f5_refresh")
 
 DEFAULT_STOCKS = {
     # === 半導體與先進封測 (核心戰略區) ===

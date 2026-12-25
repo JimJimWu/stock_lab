@@ -18,6 +18,32 @@ TW_TZ = ZoneInfo("Asia/Taipei")
 MARKET_OPEN = datetime.time(9, 0)
 MARKET_CLOSE = datetime.time(13, 35)  # 與原 app.py 判定一致（含收盤後緩衝）
 
+# TWSE 官方開（休）市日期表中的休市日（2026–2027，含補假與僅結算交割日）。
+# 只用於儀表板自動刷新判定，不改變 is_trading_hours 的既有語意，
+# 因此不影響掃描／評分／補 K 的樣本定義。每年需依 TWSE 公告補新年度；
+# 未涵蓋的年度假日會被當一般平日（盤中時段照常刷新），不會誤停交易日。
+# 來源：https://www.twse.com.tw/holidaySchedule/holidaySchedule?date=2027&response=html
+TW_MARKET_HOLIDAYS = frozenset(
+    datetime.date.fromisoformat(d)
+    for d in (
+        # 2026
+        "2026-01-01", "2026-02-12", "2026-02-13", "2026-02-15",
+        "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19",
+        "2026-02-20", "2026-02-27", "2026-02-28", "2026-04-03",
+        "2026-04-04", "2026-04-05", "2026-04-06", "2026-05-01",
+        "2026-06-19", "2026-09-25", "2026-09-28", "2026-10-09",
+        "2026-10-10", "2026-10-25", "2026-10-26", "2026-12-25",
+        # 2027（不含 01-04／02-01／02-11 等開始／最後交易日）
+        "2027-01-01", "2027-02-02", "2027-02-03", "2027-02-04",
+        "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08",
+        "2027-02-09", "2027-02-10", "2027-02-28", "2027-03-01",
+        "2027-04-04", "2027-04-05", "2027-04-06", "2027-04-30",
+        "2027-05-01", "2027-06-09", "2027-09-15", "2027-09-28",
+        "2027-10-10", "2027-10-11", "2027-10-25", "2027-12-24",
+        "2027-12-25", "2027-12-31",
+    )
+)
+
 
 def now_tw():
     """現在的台灣時間（aware datetime）。"""
@@ -57,6 +83,50 @@ def has_opened_today(now=None):
 def cache_ttl_seconds(now=None):
     """K 線快取 TTL：盤中 300 秒，盤後 / 假日 3600 秒。"""
     return 300 if is_trading_hours(now) else 3600
+
+
+def is_market_holiday(day=None):
+    """該日是否為 TWSE 公告休市日（未涵蓋年度回傳 False）。"""
+    if day is None:
+        day = today_tw()
+    elif isinstance(day, datetime.datetime):
+        day = _as_tw(day).date()
+    return day in TW_MARKET_HOLIDAYS
+
+
+def _is_trading_day(day):
+    return day.weekday() < 5 and not is_market_holiday(day)
+
+
+def autorefresh_interval_ms(now=None, interval_ms=300_000):
+    """儀表板自動刷新間隔（毫秒）。
+
+    盤中（平日非假日 09:00–13:35）回傳 interval_ms（預設 5 分鐘）。
+    休市（盤前／盤後／週末／假日）不重複刷新：回傳「距離下一個交易日
+    09:00 還剩多少毫秒（+2 秒緩衝）」，讓開著的頁面只在下次開盤醒來
+    一次，之後自動回到盤中節奏，不必手動重新整理。
+    """
+    t = _as_tw(now)
+    if _is_trading_day(t.date()) and MARKET_OPEN <= t.time() <= MARKET_CLOSE:
+        return interval_ms
+    day = t.date()
+    for offset in range(0, 31):
+        candidate_day = day + datetime.timedelta(days=offset)
+        if not _is_trading_day(candidate_day):
+            continue
+        candidate = datetime.datetime.combine(
+            candidate_day, MARKET_OPEN, tzinfo=TW_TZ
+        )
+        if candidate > t:
+            # 上限 7 天：避免假日表誤植超長休市時 interval 超過瀏覽器
+            # setInterval 的 2^31-1 ms 上限而 wrap 成立即觸發的閃爍迴圈；
+            # 長假中途醒來一次會重算剩餘時間，不影響休市不閃爍。
+            return min(
+                int((candidate - t).total_seconds() * 1000) + 2000,
+                7 * 24 * 3600 * 1000,
+            )
+    # 30 天內找不到交易日（假日表異常時的保底）：退回一般間隔
+    return interval_ms
 
 
 def intraday_has_today(intraday_index, today=None):
