@@ -176,7 +176,7 @@ def fetch_month_revenue(stock_id, *, token="", today=None, timeout=10, getter=No
 
 
 def build_search_links(stock_id, name=""):
-    """每日資訊卡搜尋連結（不用 AI）：Google 新聞/搜尋、Goodinfo、Yahoo。"""
+    """每日資訊卡外部連結（不用 AI，唯一入口）：新聞/搜尋、Yahoo、Goodinfo 法人/財報/融資融券。"""
     sid = _clean_id(stock_id)
     label = f"{sid} {name}".strip()
     q = quote(f"台股 {label} 新聞")
@@ -186,4 +186,6 @@ def build_search_links(stock_id, name=""):
         ("🔍 Google 搜尋", f"https://www.google.com/search?q={q2}"),
         ("🏦 Goodinfo 法人", f"https://goodinfo.tw/tw/ShowBuySaleChart.asp?STOCK_ID={sid}"),
         ("📈 Yahoo 股市", f"https://tw.stock.yahoo.com/quote/{sid}"),
+        ("💰 財務報表", f"https://goodinfo.tw/tw/StockDetail.asp?STOCK_ID={sid}"),
+        ("🕵️ 融資融券", f"https://goodinfo.tw/tw/ShowMarginChart.asp?STOCK_ID={sid}"),
     ]
