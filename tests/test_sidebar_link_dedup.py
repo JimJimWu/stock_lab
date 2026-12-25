@@ -48,7 +48,7 @@ class LayoutOptimizationTest(unittest.TestCase):
         self.assertIn("_macro_title", APP)
 
     def test_push_console_collapsed(self):
-        self.assertIn('st.expander("📡 戰情推播控制台（手動測試／全體掃描，點擊展開）", expanded=False)', APP)
+        self.assertIn('st.expander("戰情推播控制台｜手動測試／全體掃描", expanded=False)', APP)
 
     def test_section_title_not_duplicated(self):
         self.assertNotIn("量能流向、基本面毛利與實戰決策", APP)

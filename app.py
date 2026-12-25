@@ -28,8 +28,15 @@ st.markdown("""<style>
 .block-container {padding-top: 2.5rem; padding-bottom: 2rem;}
 [data-testid="stExpander"] {margin-bottom: 0.35rem;}
 [data-testid="stSidebar"] [data-testid="stExpander"] {margin-bottom: 0.25rem;}
+[data-testid="stExpander"] summary {font-size: 15px; font-weight: 650; color: #e2e8f0; min-height: 2.6rem;}
+[data-testid="stExpander"] summary svg {width: 22px; height: 22px; flex: none;}
+[data-testid="stCaptionContainer"] p, .stCaption p {color: #cbd5e1 !important; font-size: 0.92rem !important; line-height: 1.55;}
 .block-container h3 {margin-top: 0.6rem; margin-bottom: 0.4rem;}
 .block-container hr {margin: 0.7rem 0;}
+@media (max-width: 640px) {
+  .block-container {padding-left: 0.7rem; padding-right: 0.7rem;}
+  [data-testid="stExpander"] summary {font-size: 14px;}
+}
 </style>""", unsafe_allow_html=True)
 
 # --- 背景自動刷新設定 ---
@@ -108,6 +115,7 @@ from signals import (
     detect_rounded_patterns,
     detect_granville_signals,
     indicator_summary,
+    signal_tags,
     granville_annotation,
     flow_score,
     golden_star_series,
@@ -1125,8 +1133,8 @@ def _fetch_financial_margin_trend(sid):
 def get_realtime_order(sid):
     _symbol, info = get_ticker_info(sid)
     if info:
-        bid_price = info.get('bid') or info.get('regularMarketPrice') or 0
-        ask_price = info.get('ask') or info.get('regularMarketPrice') or 0
+        bid_price = info.get('bid') or 0  # 無掛單不以現價冒充委買
+        ask_price = info.get('ask') or 0
         bid_size = info.get('bidSize') or 0
         ask_size = info.get('askSize') or 0
         return bid_price, ask_price, bid_size, ask_size
@@ -1283,7 +1291,7 @@ def run_single_scan_signal(sid, sname, webhook_url):
             {
                 "name": "📊 技術與成交量能",
                 "value": (
-                    f"RSI 指標：`{round(last['RSI'], 2)}`\n成交量比：`{round(vol_ratio, 2)}x`"
+                    f"RSI 指標：`{round(last['RSI'], 1)}`\n成交量比：`{round(vol_ratio, 2)}x`"
                     f" (`{round(today_volume, 1)}`張/`{round(vol_ma5, 1)}`張)"
                 ),
                 "inline": True,
@@ -1429,7 +1437,7 @@ def render_backtest_dashboard():
             _hist_rows = max(sum(1 for _ in _f) - 1, 0)
     except Exception:
         pass
-    with st.expander(f"🏹 連續鎖碼偵測中心（歷史訊號 {_hist_rows} 筆，點擊展開）", expanded=False):
+    with st.expander(f"連續鎖碼偵測｜歷史訊號 {_hist_rows} 筆", expanded=False):
         st.markdown("### 🏹 連續鎖碼偵測中心")
     
         col_main, col_info = st.columns([2.5, 1])
@@ -1667,7 +1675,7 @@ def render_backtest_dashboard():
 
         _t5 = df_plot["T+5 報酬率(%)"].dropna() if "T+5 報酬率(%)" in df_plot.columns else []
         _t5_wr = f"T+5 勝率 {(len(_t5[_t5 > 0]) / len(_t5) * 100):.1f}%（{len(_t5)} 筆）" if len(_t5) else "T+5 尚無滿期樣本"
-        with st.expander(f"📈 勝率圖表／明細／Walk-forward（即時 {n_live} 筆・{_t5_wr}，點擊展開）", expanded=False):
+        with st.expander(f"勝率圖表／Walk-forward｜即時 {n_live} 筆・{_t5_wr}", expanded=False):
             fig = go.Figure()
         
             signal_color_map = {
@@ -1877,14 +1885,14 @@ with st.sidebar:
 
     status, drop_pct, close_idx = get_market_weather()
     _macro_title = {
-        "DANGER": f"🌪️ 宏觀環境：🔴 極端警戒（大盤 {close_idx:,.0f} 點 {drop_pct:.2f}%）",
-        "WARNING": f"🌪️ 宏觀環境：🟡 震盪整理（大盤 {close_idx:,.0f} 點 {drop_pct:.2f}%）",
-        "SAFE": f"🌪️ 宏觀環境：🟢 多頭防護網（大盤 {close_idx:,.0f} 點 +{drop_pct:.2f}%）",
-    }.get(status, "🌪️ 宏觀環境：⚠️ 大盤連線異常")
+        "DANGER": f"大盤環境｜🔴 極端警戒 {close_idx:,.0f} 點 {drop_pct:.2f}%",
+        "WARNING": f"大盤環境｜🟡 震盪整理 {close_idx:,.0f} 點 {drop_pct:.2f}%",
+        "SAFE": f"大盤環境｜🟢 多頭 {close_idx:,.0f} 點 +{drop_pct:.2f}%",
+    }.get(status, "大盤環境｜⚠️ 連線異常")
     # 平常摺疊省側欄空間讓自選清單往上；極端警戒自動展開不藏警告
     with st.sidebar.expander(_macro_title, expanded=(status == "DANGER")):
         if status == "DANGER":
-            st.error("🔴 **極端警戒 (破月線/重挫)**\n\n系統建議：流動性枯竭風險極高，暫停所有【量能爆發突破】追價策略，提高現金水位。")
+            st.warning("🔴 **極端警戒 (破月線/重挫)**\n\n系統建議：流動性枯竭風險極高，暫停所有【量能爆發突破】追價策略，提高現金水位。")
         elif status == "WARNING":
             st.warning("🟡 **震盪整理 (測試支撐)**\n\n系統建議：大盤動能放緩，可縮小部位，優先關注【大戶惜售】之抗跌標的。")
         elif status == "SAFE":
@@ -1904,69 +1912,101 @@ if app_mode == "📊 策略回測中心":
 # ==============================================================================
 with st.sidebar:
     # 1. 🎯 每日戰情室 (聚焦核心標的)
-    st.markdown("### 🎯 每日戰情室 (已關注)")
     current_stocks = load_stock_dict()
+    st.markdown(f"### 每日戰情室｜自選 {len(current_stocks)} 檔")
     options_list = list(current_stocks.keys())
-    
+
     try:
         current_idx = options_list.index(st.session_state['selected_sid'])
     except Exception:
         current_idx = 0
 
     target_sid = st.selectbox(
-        "選擇每日觀察標的", 
-        options=options_list, 
+        "選擇每日觀察標的",
+        options=options_list,
         index=current_idx,
         format_func=lambda sid: current_stocks.get(sid, sid) if str(sid) in str(current_stocks.get(sid, '')) else f"{sid} ({current_stocks.get(sid, sid)})",
         key="target_sid_selectbox"
     )
     st.session_state['selected_sid'] = target_sid
-
-    # 💥 【新增：一鍵刪除/移除當前標的防線】
-    # 💥 【修改比例為 [5, 3]，讓「🗑️ 移除」有完美顯示空間】
     clean_target_sid = str(target_sid).strip()
-    col_del_1, col_del_2 = st.columns([5, 3])
-    with col_del_2:
-        if st.button("🗑️ 移除", key=f"del_{clean_target_sid}", help=f"從每日戰情室移除 {clean_target_sid}，並同步更新雲端資料庫"):
+
+    # 自選清單可掃視表格（純顯示）：價格/漲跌/訊號只用金星掃描已抓的
+    # 快取結果，不在開頁時逐檔抓價拖慢或洗額度；未掃描時顯示「—」。
+    with st.expander(f"自選清單｜共 {len(current_stocks)} 檔", expanded=False):
+        _wl_query = st.text_input("搜尋自選股（代號或名稱）", key="watchlist_filter",
+                                  placeholder="例：2330 或 台積電")
+        _scan_rows = {r["sid"]: r for r in st.session_state.get("watchlist_scan_rows", [])}
+        _wl_rows = []
+        for _sid, _name in current_stocks.items():
+            _pure = str(_name).replace(str(_sid), "").replace("(", "").replace(")", "").strip()
+            if _wl_query and _wl_query.strip() not in f"{_sid} {_pure}":
+                continue
+            _r = _scan_rows.get(_sid, {})
+            _chg = _r.get("change_pct", "—")
+            _tag = _r.get("tag", "—")
+            if _sid == clean_target_sid:
+                _tag = f"{_tag}・目前檢視" if _tag != "—" else "目前檢視"
+            _wl_rows.append({
+                "代號／名稱": f"{_sid} {_pure}",
+                "價格": _r.get("price", "—"),
+                "日漲跌": f"{_chg:+.2f}%" if isinstance(_chg, (int, float)) else "—",
+                "訊號": _tag,
+            })
+        st.caption(f"顯示 {len(_wl_rows)}／{len(current_stocks)} 檔"
+                   + (f"（價格為 {st.session_state.get('watchlist_scan_at', '')} 掃描結果）"
+                      if _scan_rows else "（按下方掃描後補價格與訊號）"))
+        st.dataframe(pd.DataFrame(_wl_rows), use_container_width=True, hide_index=True, height=320)
+
+    # 移除與一般操作分開，避免誤觸；刪除邏輯（tombstone 同步）不變
+    with st.expander("管理自選股｜移除目前標的", expanded=False):
+        st.caption(f"將 {clean_target_sid} 移出戰情室並同步雲端；此操作與日常切換分開放置。")
+        if st.button("🗑️ 移除目前標的", key=f"del_{clean_target_sid}",
+                     help=f"從每日戰情室移除 {clean_target_sid}，並同步更新雲端資料庫"):
             if len(current_stocks) <= 1:
                 st.sidebar.error("⚠️ 戰情室至少需保留 1 檔標的，無法全數刪除！")
             else:
                 current_stocks.pop(clean_target_sid, None)
-                save_stock_dict(current_stocks, deleted_sids=[clean_target_sid]) # 💡 同步本地與雲端，刪除以 tombstone 保存
-                
-                # 更新 Session State
+                save_stock_dict(current_stocks, deleted_sids=[clean_target_sid])
                 st.session_state['STOCK_DICT'] = current_stocks
                 st.session_state['selected_sid'] = list(current_stocks.keys())[0]
-                
                 st.toast(f"🗑️ 已成功將 {clean_target_sid} 移出戰情室！", icon="✅")
                 time.sleep(0.5)
                 st.rerun()
-    # 🌟 【新增：自選股「⭐ 多指標共振金星」一鍵快篩與點擊跳轉】
+
+    # 自選股金星快篩：同一趟抓取順手留價格/漲跌給上方表格，不另抓資料
     if st.button(
         "⭐ 掃描自選股：誰剛亮金星？",
         use_container_width=True,
-        help=(
-            "免逐檔點開 K 線！一鍵找出自選清單中『今日或昨日』剛跳出 ⭐"
-            " 多指標共振金星的標的"
-        ),
+        help="免逐檔點開 K 線！一鍵找出自選清單中『今日或昨日』剛跳出多指標共振金星的標的",
     ):
       star_hits = []
+      scan_rows = []
       with st.spinner("⭐ 正在巡檢自選股 K 線金星共振訊號..."):
         for k_sid, k_name in current_stocks.items():
           df_k = get_stock_df(k_sid)
           is_star, star_tag = check_bull_resonance_signal(df_k)
+          _price = _chg = "—"
+          try:
+            _price = round(float(df_k["Close"].iloc[-1]), 2)
+            _prev = float(df_k["Close"].iloc[-2])
+            _chg = round((_price - _prev) / _prev * 100, 2) if _prev else "—"
+          except Exception:
+            pass
+          day_tag = ("今日金星" if "今日" in star_tag else "昨日金星") if is_star else "—"
+          scan_rows.append({"sid": k_sid, "price": _price, "change_pct": _chg, "tag": day_tag})
           if is_star:
-            last_close = round(float(df_k["Close"].iloc[-1]), 2)
-            day_tag = "今日金星" if "今日" in star_tag else "昨日金星"
-            star_hits.append(
-                {"sid": k_sid, "name": k_name, "price": last_close, "tag": day_tag}
-            )
+            star_hits.append({"sid": k_sid, "name": k_name, "price": _price, "tag": day_tag})
       st.session_state["recent_star_hits"] = star_hits
+      st.session_state["watchlist_scan_rows"] = scan_rows
+      st.session_state["watchlist_scan_at"] = now_tw().strftime("%m/%d %H:%M")
+      st.rerun()  # 讓上方自選表格同輪更新價格/時間戳
 
     if "recent_star_hits" in st.session_state:
       hits = st.session_state["recent_star_hits"]
+      st.markdown("**掃描結果**")
       if hits:
-        st.success(f"🌟 發現 **{len(hits)} 檔**自選股剛亮起共振金星：")
+        st.success(f"發現 {len(hits)} 檔自選股剛亮起共振金星，點下方按鈕跳轉：")
         for h in hits:
           if st.button(
               f"⭐ {h['name']}｜{h['price']}元 ({h['tag']})",
@@ -1976,11 +2016,11 @@ with st.sidebar:
             st.session_state["selected_sid"] = h["sid"]
             st.rerun()
       else:
-        st.caption("💤 近 2 日自選股暫無新觸發之金星共振。")
+        st.info("掃描完成：近 2 日自選股暫無新觸發之金星共振。")
     st.divider()
-    
+
     # 2. 🔍 探索新標的 (全市場擴建)
-    with st.expander("🔍 搜尋全市場並擴建雷達"):
+    with st.expander("搜尋全市場｜加入自選"):
         full_market = load_full_market()
         search_options = [f"{sid} ({name})" for sid, name in full_market.items()]
         new_stock_input = st.selectbox("請輸入代號或名稱搜尋", options=search_options)
@@ -2007,7 +2047,7 @@ with st.sidebar:
                     st.warning(f"⚠️ {clean_new_sid} 此標的已在自選清單中，請勿重複新增！")
                 
     # 3. 📅 歷史數據追蹤
-    view_days = st.slider("📅 歷史數據追蹤天數", 30, 240, 90)
+    view_days = st.slider("歷史天數", 30, 240, 90, help="K 線圖顯示的歷史交易日數（30–240）")
     st.divider()
 
 # ==============================================================================
@@ -2017,7 +2057,8 @@ db = load_industry_db()
 target_sid_str = str(target_sid).strip()
 stock_info = db.get(target_sid_str)
 _enc_summary = f"已建檔・更新 {stock_info.get('last_updated', '未知')}" if stock_info else "未建檔"
-st.sidebar.markdown(f"### 🏢 AI 產業百科（{_enc_summary}）", help="這裡展示由 AI 深度生成的企業基本面...")
+st.sidebar.markdown("### AI 產業百科", help="這裡展示由 AI 深度生成的企業基本面...")
+st.sidebar.caption(_enc_summary)
 
 if stock_info:
     def universal_format(data):
@@ -2131,7 +2172,7 @@ else:
 # ✅ 修復 2：完全退出 if/else 區塊（回到最外層），確保系統工具永遠可見且不會引發 IndentationError
 # 6. 🩺 系統檢修區
 st.sidebar.divider()
-with st.sidebar.expander("🛠️ 系統後勤工具", expanded=False):
+with st.sidebar.expander("系統後勤工具", expanded=False):
     st.markdown("**AI 連線測試**")
     if st.button("🔍 版本測試", use_container_width=True):
         st.toast("正在測試...")
@@ -2298,10 +2339,10 @@ if df is not None and not df.empty:
     # 🌟 【第 1 層：頂部全寬戰情大看板】
     # ==============================================================================
     st.markdown(f"""<div style="background: linear-gradient(90deg, #111827, #000000); border-left: 10px solid {color}; padding: 18px 25px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 15px; border-top: 1px solid #1e293b; border-right: 1px solid #1e293b; border-bottom: 1px solid #1e293b;">
-<div style="min-width: 320px; display: flex; flex-direction: column; justify-content: space-between;">
+<div style="min-width: 0; flex:1 1 260px; display: flex; flex-direction: column; justify-content: space-between;">
 <div style="display: flex; align-items: baseline; gap: 15px; margin-bottom: 5px;">
 <h2 style="color:white; font-size: 32px; font-weight: 900; margin:0; letter-spacing: 1px;">{display_name}</h2>
-<span style="font-size: 18px; color: {color}; font-weight: bold; background-color: rgba(255,255,255,0.05); padding: 2px 10px; border-radius: 20px;">RSI: {rsi_val}</span>
+<span style="font-size: 18px; color: {color}; font-weight: bold; background-color: rgba(255,255,255,0.05); padding: 2px 10px; border-radius: 20px;">RSI: {rsi_val:.1f}</span>
 </div>
 <p style="color:{color}; font-size: 20px; font-weight: bold; margin: 5px 0 0 0;">
 {msg} <span style="color: #475569; margin: 0 10px;">|</span> 
@@ -2337,11 +2378,23 @@ if df is not None and not df.empty:
 </div>
 </div>""", unsafe_allow_html=True)
 
+    # 價格橫幅下精簡摘要列（純顯示標籤，不進評分/訊號）
+    _tone_colors = {"up": "#f87171", "down": "#4ade80", "warn": "#fbbf24", "flat": "#cbd5e1"}
+    _tag_chips = "".join(
+        f'<span style="display:inline-block; margin:2px 6px 2px 0; padding:4px 11px; '
+        f'border-radius:999px; border:1px solid {_tone_colors[_t["tone"]]}; '
+        f'color:{_tone_colors[_t["tone"]]}; font-size:13.5px; font-weight:700;">'
+        f'{_t["label"]}：{_t["value"]}</span>'
+        for _t in signal_tags(current_price, last['MA5'], last['MA10'], last['MA20'],
+                              last['DIF'], last['DEA'], last['K'], last['D'],
+                              rsi_val, vol_ratio, calculate_structural_support(df)[0]))  # 與圖表/右卡同一支撐價
+    st.markdown(f'<div style="margin:2px 0 12px 0;">{_tag_chips}</div>', unsafe_allow_html=True)
+
     # ==============================================================================
     # 🌟 【第 2 層：核心交易雙屏對齊】
     # ==============================================================================
     pattern_hits = []  # 型態偵測（純顯示輔助），先初始化避免無資料分支 NameError
-    col_chart, col_telemetry = st.columns([2.6, 1.4])
+    col_chart, col_telemetry = st.columns([2.4, 1.6])
     
     with col_chart:
         bb_std = plot_df['Close'].rolling(20).std()
@@ -2422,8 +2475,8 @@ if df is not None and not df.empty:
             line_color="rgba(245, 158, 11, 0.65)", # 👈 降低不透明度至 65%，不搶 K 線風采
             line_width=1.5,                        # 👈 線條改為 1.5px 更精緻
             annotation_text=f" 🛡️ 支撐 {weighted_support} ",
-            annotation_position="top left",        # 👈 移至左側，徹底避開右側最新 K 棒與星星！
-            annotation_font=dict(color="#FDE68A", size=11),
+            annotation_position="bottom left",     # 左下避開右側最新 K 棒與型態標籤
+            annotation_font=dict(color="#FDE68A", size=12),
             annotation_bgcolor="rgba(15, 23, 42, 0.85)", # 👈 加上深色半透明底框，壓在K線上也清晰可讀
             annotation_bordercolor="#F59E0B",
             annotation_borderwidth=1,
@@ -2435,15 +2488,15 @@ if df is not None and not df.empty:
         pattern_hits.sort(key=lambda r: 0 if r["status"] == "CONFIRMED" else 1)
         _pattern_labels = {"W_BOTTOM": "W底", "M_TOP": "M頂",
                            "ROUNDED_BOTTOM": "圓弧底", "ROUNDED_TOP": "圓弧頂"}
-        for dp in pattern_hits:
+        for _dp_i, dp in enumerate(pattern_hits):
             dp_is_w = dp["type"] in ("W_BOTTOM", "ROUNDED_BOTTOM")
             dp_label = _pattern_labels.get(dp["type"], "型態")
             dp_color = "#00E676" if dp_is_w else "#EF4444"
             fig.add_hline(
                 y=dp["neckline"], line_dash="dash", line_color="#06B6D4", line_width=1.6,
                 annotation_text=f" 📐 {dp_label}頸線 {dp['neckline']} ",
-                annotation_position="top right",
-                annotation_font=dict(color="#CFFAFE", size=11),
+                annotation_position="bottom right" if dp_is_w else "top right", annotation_xshift=-_dp_i * 110,
+                annotation_font=dict(color="#CFFAFE", size=12),
                 annotation_bgcolor="rgba(8, 51, 68, 0.88)",
                 annotation_bordercolor="#06B6D4", annotation_borderwidth=1,
                 row=1, col=1,
@@ -2451,8 +2504,8 @@ if df is not None and not df.empty:
             fig.add_hline(
                 y=dp["target"], line_dash="dot", line_color=dp_color, line_width=1.6,
                 annotation_text=f" {'🎯' if dp_is_w else '⚠️'} {dp_label}{'目標' if dp_is_w else '測幅'} {dp['target']} ",
-                annotation_position="top right" if dp_is_w else "bottom right",
-                annotation_font=dict(color="#FFFFFF", size=11),
+                annotation_position="top right" if dp_is_w else "bottom right", annotation_xshift=-_dp_i * 110,
+                annotation_font=dict(color="#FFFFFF", size=12),
                 annotation_bgcolor="rgba(15, 23, 42, 0.88)",
                 annotation_bordercolor=dp_color, annotation_borderwidth=1,
                 row=1, col=1,
@@ -2544,7 +2597,7 @@ if df is not None and not df.empty:
                 annotation['x'] = 0.0
                 annotation['xanchor'] = 'left'
                 annotation['y'] = annotation['y'] + 0.012
-                annotation['font'] = dict(size=13.5, color='#38bdf8', family='Microsoft JhengHei')
+                annotation['font'] = dict(size=14.5, color='#7dd3fc', family='Microsoft JhengHei')
 
         macd_max = max(plot_df['DIF'].abs().max(), plot_df['DEA'].abs().max(), plot_df['MACD_Hist'].abs().max(), 1.0) * 1.25
         fig.update_yaxes(range=[-macd_max, macd_max], row=3, col=1)
@@ -2559,7 +2612,7 @@ if df is not None and not df.empty:
             hovermode="x unified",
             spikedistance=-1,
             hoverdistance=-1,
-            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="left", x=0, font=dict(size=12.5)),
+            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="left", x=0, font=dict(size=13, color='#e2e8f0')),
             margin=dict(l=10, r=50, t=40, b=10)
         )
         
@@ -2593,43 +2646,46 @@ if df is not None and not df.empty:
             st.markdown("**📌 指標重點摘要**（MACD／KD／RSI／均線，僅供對照圖表）")
             st.caption(_summary["lines"][0])
         else:
-            def _chip_color(text):
-                if any(k in text for k in ("死亡交叉", "空頭排列", "超買", "過熱")):
-                    return "#f87171"
+            def _chip_color(text):  # 紅漲綠跌，與橫幅標籤列同一套語言
+                if any(k in text for k in ("超買", "過熱")):
+                    return "#fbbf24"
+                if any(k in text for k in ("死亡交叉", "空頭排列")):
+                    return "#4ade80"
                 if any(k in text for k in ("超賣", "低檔")):
                     return "#38bdf8"
-                return "#4ade80"
+                return "#f87171"
 
             _chips = "".join(
                 f'<span style="display:inline-block; margin:2px 4px 2px 0; padding:2px 9px; '
                 f'border-radius:999px; border:1px solid {_chip_color(_h)}; '
                 f'color:{_chip_color(_h)}; font-size:12.5px; font-weight:700;">{_h}</span>'
                 for _h in _summary["highlights"]
-            ) or '<span style="color:#94a3b8; font-size:13px;">目前無明顯指標訊號</span>'
-            _macd = ('<span style="color:#4ade80; font-weight:800;">🟢 金叉（偏多）</span>'
+            ) or '<span style="color:#cbd5e1; font-size:13.5px;">近 3 日無新交叉或極端區訊號（現況偏向見下）</span>'
+            # 狀態措辭（DIF 在 DEA 上/下），不把狀態講成交叉事件
+            _macd = ('<span style="color:#f87171; font-weight:800;">DIF 在 DEA 上（偏多）</span>'
                      if last['DIF'] > last['DEA'] else
-                     ('<span style="color:#94a3b8; font-weight:800;">⚪ 持平</span>'
+                     ('<span style="color:#cbd5e1; font-weight:800;">DIF 與 DEA 持平</span>'
                       if last['DIF'] == last['DEA'] else
-                      '<span style="color:#f87171; font-weight:800;">🔴 死叉（偏空）</span>'))
-            _kd = ('<span style="color:#4ade80; font-weight:800;">🟢 金叉</span>'
+                      '<span style="color:#4ade80; font-weight:800;">DIF 在 DEA 下（偏空）</span>'))
+            _kd = ('<span style="color:#f87171; font-weight:800;">K 在 D 上</span>'
                    if last['K'] > last['D'] else
-                   ('<span style="color:#94a3b8; font-weight:800;">⚪ 持平</span>'
+                   ('<span style="color:#cbd5e1; font-weight:800;">K 與 D 持平</span>'
                     if last['K'] == last['D'] else
-                    '<span style="color:#f87171; font-weight:800;">🔴 死叉</span>'))
-            _kd_zone = (' <span style="color:#f87171;">超買區</span>' if last['K'] >= 80 else
+                    '<span style="color:#4ade80; font-weight:800;">K 在 D 下</span>'))
+            _kd_zone = (' <span style="color:#fbbf24;">超買區</span>' if last['K'] >= 80 else
                         (' <span style="color:#38bdf8;">超賣區</span>' if last['K'] <= 20 else ''))
-            _rsi_color = "#f87171" if last['RSI'] > 80 else ("#38bdf8" if last['RSI'] < 40 else "#facc15")
+            _rsi_color = "#fbbf24" if last['RSI'] > 80 else ("#4ade80" if last['RSI'] < 40 else "#facc15")
             _rsi_zone = "過熱" if last['RSI'] > 80 else ("低檔" if last['RSI'] < 40 else "中性")
             st.markdown(f"""
             <div style="background-color:#0f172a; padding:12px 16px; border-radius:10px;
                         border:1px solid #334155; border-left:5px solid #38bdf8;
                         font-size:13.5px; line-height:1.9; color:#cbd5e1;">
                 <b style="color:#e2e8f0; font-size:15px;">📌 指標重點摘要</b>
-                <span style="color:#94a3b8; font-size:12.5px;">（MACD／KD／RSI／均線，僅供對照圖表）</span><br>
+                <span style="color:#cbd5e1; font-size:13px;">（MACD／KD／RSI／均線，僅供對照圖表）</span><br>
                 {_chips}<br>
                 <b>指標：</b> MACD: {_macd} | KD: {_kd}
-                <span style="color:#94a3b8;">K={last['K']:.0f}／D={last['D']:.0f}</span>{_kd_zone}
-                | RSI(14): <span style="color:{_rsi_color}; font-weight:800;">{last['RSI']:.0f}（{_rsi_zone}）</span><br>
+                <span style="color:#cbd5e1;">K={last['K']:.1f}／D={last['D']:.1f}</span>{_kd_zone}
+                | RSI(14): <span style="color:{_rsi_color}; font-weight:800;">{last['RSI']:.1f}（{_rsi_zone}）</span><br>
                 <b>均線：</b> 5MA: <span style="color:orange; font-weight:700;">{round(last['MA5'], 1)}</span>
                 | 10MA: <span style="color:#60a5fa; font-weight:700;">{round(last['MA10'], 1)}</span>
                 | 20MA: <span style="color:violet; font-weight:700;">{round(last['MA20'], 1)}</span>
@@ -2638,14 +2694,14 @@ if df is not None and not df.empty:
 
     with col_telemetry:
         # 1. 買賣掛單監控
-        st.subheader("⚖️ 買賣掛單監控")
+        st.subheader("買賣掛單監控")
         col_b, col_a = st.columns(2)
         with col_b:
-            st.metric("🟢 最佳委買價", f"{round(bid_p, 2)} 元" if bid_p > 0 else f"{round(current_price, 2)} 元")
-            st.caption(f"掛單量: {int(bid_s)} 張" if bid_s > 0 else "盤中實時媒合")
+            st.metric("🟢 最佳委買價", f"{round(bid_p, 2)} 元" if bid_p > 0 else "—（無即時資料）")
+            st.caption(f"掛單量: {int(bid_s)} 張" if bid_s > 0 else "無即時掛單資料")
         with col_a:
-            st.metric("🔴 最佳委賣價", f"{round(ask_p, 2)} 元" if ask_p > 0 else f"{round(current_price, 2)} 元")
-            st.caption(f"掛單量: {int(ask_s)} 張" if ask_s > 0 else "盤中實時媒合")
+            st.metric("🔴 最佳委賣價", f"{round(ask_p, 2)} 元" if ask_p > 0 else "—（無即時資料）")
+            st.caption(f"掛單量: {int(ask_s)} 張" if ask_s > 0 else "無即時掛單資料")
 
         total_size = bid_s + ask_s
         if total_size > 0:
@@ -2659,7 +2715,7 @@ if df is not None and not df.empty:
 
         # 2. 量能動態診斷
         st.divider()
-        st.subheader("📊 量能動態診斷")
+        st.subheader("量能動態診斷")
         
         col_v1, col_v2, col_v3 = st.columns(3)
         with col_v1:
@@ -2674,7 +2730,7 @@ if df is not None and not df.empty:
 
         # 3. 關鍵支撐位與技術狀態 (🌟 內建反當沖純價格結構與 ATR 支撐引擎，免去其他地方貼函數！)
         st.divider()
-        st.subheader("🛡️ 關鍵支撐位與技術指標")
+        st.subheader("關鍵支撐位與技術指標")
         
         # 直接計算並覆蓋 weighted_support，下方 3-3-4 建倉與 AI 戰略官會自動同步使用此新支撐！
         weighted_support, support_logic_str = calculate_structural_support(df)
@@ -2712,7 +2768,7 @@ if df is not None and not df.empty:
     granville_results = detect_granville_signals(df)
 
     # 2. 若有符合的葛蘭碧法則，以精美 Dark Mode 徽章卡片呈現
-    with st.expander(f"🧭 葛蘭碧＋📐 型態偵測（葛蘭碧 {len(granville_results)} 條・型態 {len(pattern_hits)} 個，點擊展開）", expanded=bool(granville_results or pattern_hits)):
+    with st.expander(f"葛蘭碧＋型態偵測｜葛蘭碧 {len(granville_results)} 條・型態 {len(pattern_hits)} 個", expanded=bool(granville_results or pattern_hits)):
         st.markdown("#### 🧭 葛蘭碧法則位階偵測（八條：①②③④買進・⑤⑥⑦賣出・⑧警示，僅附加標註）")
         if not granville_results:
             st.caption("目前未觸發任何葛蘭碧法則。")
@@ -2766,7 +2822,7 @@ if df is not None and not df.empty:
     # 🌟 【第 3 層：全寬深度決策戰情室】
     # ==============================================================================
     st.divider()
-    st.subheader("📊 量能流向與基本面（毛利・法人・營收）")
+    st.subheader("量能流向與基本面（毛利・法人・營收）")
     
     col_chip_card, col_fin_card = st.columns(2)
     
@@ -2806,7 +2862,7 @@ if df is not None and not df.empty:
             )
             
             if fin_trend["annual_gm_dict"] or fin_trend["quarterly_gm_dict"]:
-                with st.expander("📊 點擊展開【跨年度 vs 近四季毛利率】對照圖（檢視單季淡旺季與全年趨勢）"):
+                with st.expander("毛利率對照圖｜跨年度 vs 近四季"):
                     t_col1, t_col2 = st.columns(2)
                     with t_col1:
                         st.caption("📅 近幾年【整年度】毛利率趨勢 (%)")
@@ -2819,37 +2875,70 @@ if df is not None and not df.empty:
 
     # 🗓️ 每日自動資訊＋🏦 三大法人買賣超合併一卡（FinMind 真實資料，
     # 不用 AI、不吃 token，唯讀顯示、不進評分；避免兩卡重複講法人合計）
+    # 版面：左價格/營收、右法人表格，數字靠右、正負紅綠一致（台股紅漲綠跌）
     _fm = get_finmind_institutional(clean_sid)
     _rev = get_finmind_month_revenue(clean_sid)
-    _lines = [f"💹 價格變化： {round(current_price, 2)}（{diff:+.2f} / {diff_pct:+.2f}%）"]
-    if _fm.get("ok"):
-        _s = _fm["summary"]
-        _card_title = (f"🗓️ 每日自動資訊（{today_tw().isoformat()}）・🏦 三大法人買賣超"
-                       f"（FinMind・{_s['date']}，唯讀參考、不進評分）")
-        _lines += [
-            f"🌍 外資（含外資自營）： {_s['foreign_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['foreign_5d_lots']:+,.0f} 張）",
-            f"🏛️ 投信： {_s['trust_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['trust_5d_lots']:+,.0f} 張）",
-            f"🏢 自營商（自行＋避險）： {_s['dealer_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['dealer_5d_lots']:+,.0f} 張）",
-            f"🧮 三大法人合計： {_s['total_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['total_5d_lots']:+,.0f} 張）",
-        ]
-    else:
-        _card_title = f"🗓️ 每日自動資訊（{today_tw().isoformat()}，唯讀參考、不進評分）"
-        _lines.append(f"🏦 三大法人買賣超（FinMind）：暫時取不到（{_fm.get('error', '未知原因')}），不影響其他功能。")
+
+    def _signed(v, unit="張"):
+        _c = "#f87171" if v > 0 else ("#4ade80" if v < 0 else "#cbd5e1")
+        return f'<span style="color:{_c}; font-weight:700;">{v:+,.0f} {unit}</span>'
+
+    def _signed_pct(v):
+        if v is None:
+            return '<span style="color:#cbd5e1;">—</span>'
+        _c = "#f87171" if v > 0 else ("#4ade80" if v < 0 else "#cbd5e1")
+        return f'<span style="color:{_c}; font-weight:700;">{v:+.1f}%</span>'
+
+    _price_c = "#f87171" if diff > 0 else ("#4ade80" if diff < 0 else "#e2e8f0")
+    _left = (f'<div style="color:#cbd5e1; font-size:13px;">價格變化</div>'
+             f'<div style="font-size:22px; font-weight:800; color:{_price_c};">'
+             f'{round(current_price, 2):,.2f} <span style="font-size:15px;">{diff:+.2f} / {diff_pct:+.2f}%</span></div>')
     if _rev.get("ok"):
         _r = _rev["summary"]
-        _mom = f"{_r['mom_pct']:+.1f}%" if _r["mom_pct"] is not None else "—"
-        _yoy = f"{_r['yoy_pct']:+.1f}%" if _r["yoy_pct"] is not None else "—"
-        _lines.append(f"🧾 月營收 {_r['year']}/{_r['month']:02d}：{_r['revenue'] / 1e8:,.1f} 億元"
-                      f"（月增 {_mom}／年增 {_yoy}）")
+        _left += (f'<div style="color:#cbd5e1; font-size:13px; margin-top:10px;">'
+                  f'月營收 {_r["year"]}/{_r["month"]:02d}（FinMind）</div>'
+                  f'<div style="font-size:19px; font-weight:800; color:#e2e8f0;">{_r["revenue"] / 1e8:,.1f} 億元</div>'
+                  f'<div style="font-size:14px;">月增 {_signed_pct(_r["mom_pct"])}／年增 {_signed_pct(_r["yoy_pct"])}</div>')
     else:
-        _lines.append(f"🧾 月營收：暫時取不到（{_rev.get('error', '未知原因')}）")
-    _lines.append(
-        "💡 白話看：法人正數＝買超（買比賣多）、負數＝賣超。法人資料平日約 20:00 更新，"
-        "盤中看到的多為前一交易日；此卡每天開頁自動更新、不用按 AI、不吃 token，"
-        "僅供對照量能流向，不影響訊號與評分，想看新聞點下方連結。"
-    )
-    # 價格與法人方向可能相反，合併卡用中性色，不給單一好壞判定
-    custom_diagnostic_card(_card_title, "\n".join(_lines), "info")
+        _left += f'<div style="margin-top:10px; color:#cbd5e1;">月營收：暫時取不到（{_rev.get("error", "未知原因")}）</div>'
+
+    if _fm.get("ok"):
+        _s = _fm["summary"]
+        _rows = "".join(
+            f'<tr><td style="padding:4px 8px; color:#e2e8f0;">{_label}</td>'
+            f'<td style="padding:4px 8px; text-align:right;">{_signed(_v)}</td>'
+            f'<td style="padding:4px 8px; text-align:right;">{_signed(_v5)}</td></tr>'
+            for _label, _v, _v5 in (
+                ("外資（含外資自營）", _s['foreign_lots'], _s['foreign_5d_lots']),
+                ("投信", _s['trust_lots'], _s['trust_5d_lots']),
+                ("自營商（自行＋避險）", _s['dealer_lots'], _s['dealer_5d_lots']),
+                ("三大法人合計", _s['total_lots'], _s['total_5d_lots']),
+            ))
+        _right = (f'<table style="width:100%; border-collapse:collapse; font-size:14.5px;">'
+                  f'<tr><th style="text-align:left; padding:4px 8px; color:#cbd5e1;">三大法人</th>'
+                  f'<th style="text-align:right; padding:4px 8px; color:#cbd5e1;">{_s["date"]}</th>'
+                  f'<th style="text-align:right; padding:4px 8px; color:#cbd5e1;">近 {_s["days"]} 日累計</th></tr>'
+                  f'{_rows}</table>')
+        _subtitle = f'法人資料日 {_s["date"]}・來源 FinMind・平日約 20:00 更新，盤中多為前一交易日'
+    else:
+        _right = f'<div style="color:#cbd5e1;">三大法人買賣超（FinMind）：暫時取不到（{_fm.get("error", "未知原因")}），不影響其他功能。</div>'
+        _subtitle = '來源 FinMind・法人資料平日約 20:00 更新'
+
+    st.markdown(f"""
+    <div style="background-color:#1e293b; border-left:6px solid #3b82f6; border-top:1px solid #334155;
+                border-right:1px solid #334155; border-bottom:1px solid #334155; padding:14px 18px;
+                border-radius:8px; margin-bottom:10px;">
+        <div style="color:#60a5fa; font-size:19px; font-weight:900;">每日自動資訊（{today_tw().isoformat()}）・三大法人買賣超</div>
+        <div style="color:#cbd5e1; font-size:13px; margin:2px 0 10px 0;">{_subtitle}・唯讀參考、不進評分・不用 AI、不吃 token</div>
+        <div style="display:flex; flex-wrap:wrap; gap:18px;">
+            <div style="flex:1 1 240px; min-width:220px;">{_left}</div>
+            <div style="flex:2 1 380px; min-width:260px;">{_right}</div>
+        </div>
+        <div style="color:#cbd5e1; font-size:13.5px; margin-top:10px;">
+            白話看：正數（紅）＝買超、負數（綠）＝賣超；僅供對照量能流向，不影響訊號與評分，想看新聞點下方連結。
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
     # 外部連結只放主卡下方一處（側欄不再重複），3 個一列避免擠壓
     _links = build_search_links(clean_sid, display_name)
     for _i in range(0, len(_links), 3):
@@ -2859,7 +2948,7 @@ if df is not None and not df.empty:
 
     # 風報比與 3-3-4 建倉試算
     st.divider()
-    st.subheader("🎯 實戰買進決策與風報比試算")
+    st.subheader("實戰買進決策與風報比試算")
     
     ma5_val = round(float(last['MA5']), 2) if pd.notna(last['MA5']) else current_price
     ma20_val = round(float(last['MA20']), 2) if pd.notna(last['MA20']) else current_price
@@ -2916,7 +3005,7 @@ if df is not None and not df.empty:
     # ==========================================================================
     # 🧬 互動展開面板：K 線雙胞胎潛力股檢索器（含目標鎖定與全市場雙字典名稱正規化）
     # ==========================================================================
-    with st.expander(f"🧬 點擊展開：尋找全市場與【{display_name}】線型相似的潛力飆股"):
+    with st.expander(f"K 線雙胞胎｜與 {display_name} 線型相似"):
         st.caption("利用 Z-Score 型態比對與時光機基因回推，在全市場尋找起漲前蓄勢或走勢高度同步的雙胞胎標的，並透過疊圖直接比對走勢！")
         
         # 使用 st.form 避免調整下拉選單或滑動條時觸發頁面重跑而跳回預設股
@@ -3111,7 +3200,7 @@ if df is not None and not df.empty:
     _ai_archive = st.session_state.get("ai_reports_archive", {})
     _ai_cur = _ai_archive.get(display_name)
     _ai_summary = f"本檔報告 {_ai_cur['timestamp'][:10]}" if _ai_cur else "本檔尚無報告"
-    with st.expander(f"🧠 戰略報告（規則模板免費・AI 可選・{_ai_summary}，點擊展開）", expanded=False):
+    with st.expander(f"戰略報告｜{_ai_summary}", expanded=False):
         st.info(rule_template_report(display_name, current_price, diff_pct, ma20_val, bias_20, rsi_val, round(vol_ratio, 2), weighted_support, rr_ratio, f"{chip_results['net_buy_5d']} ({chip_results['inst_status']})", fin_trend['status_tag']))
         # 2. 觸發生成新報告按鈕
         if st.button("🧠 （可選）召喚 AI 戰略官加強版報告 (消耗 1 次額度)", use_container_width=True):
@@ -3232,7 +3321,7 @@ if df is not None and not df.empty:
     # 🌟 【第 4 層：底部戰情推播控制台】
     # ==============================================================================
     st.divider()
-    with st.expander("📡 戰情推播控制台（手動測試／全體掃描，點擊展開）", expanded=False):
+    with st.expander("戰情推播控制台｜手動測試／全體掃描", expanded=False):
 
         col_test_btn, col_scan_btn = st.columns(2)
 

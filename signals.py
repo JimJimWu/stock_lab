@@ -886,14 +886,14 @@ def indicator_summary(rows):
     elif kd_cross == "down":
         highlights.append("KD 近 3 日死亡交叉（短線轉弱）")
     if last["K"] >= 80:
-        highlights.append(f"KD 超買區（K={last['K']:.0f}，留意過熱拉回）")
+        highlights.append(f"KD 超買區（K={last['K']:.1f}，留意過熱拉回）")
     elif last["K"] <= 20:
-        highlights.append(f"KD 超賣區（K={last['K']:.0f}，留意低檔反彈）")
+        highlights.append(f"KD 超賣區（K={last['K']:.1f}，留意低檔反彈）")
 
     if last["RSI"] > 80:
-        highlights.append(f"RSI 過熱（{last['RSI']:.0f}，追高風險高）")
+        highlights.append(f"RSI 過熱（{last['RSI']:.1f}，追高風險高）")
     elif last["RSI"] < 40:
-        highlights.append(f"RSI 低檔（{last['RSI']:.0f}，屬超跌區）")
+        highlights.append(f"RSI 低檔（{last['RSI']:.1f}，屬超跌區）")
 
     if last["MA5"] > last["MA10"] > last["MA20"]:
         highlights.append("均線多頭排列（5MA＞10MA＞20MA）")
@@ -902,10 +902,85 @@ def indicator_summary(rows):
 
     lines = [
         f"MACD：{'DIF 在 DEA 上方（偏多）' if last['DIF'] > last['DEA'] else ('DIF 與 DEA 持平' if last['DIF'] == last['DEA'] else 'DIF 在 DEA 下方（偏空）')}",
-        f"KD：K={last['K']:.0f}／D={last['D']:.0f}（{'K 在 D 上方' if last['K'] > last['D'] else ('K 與 D 持平' if last['K'] == last['D'] else 'K 在 D 下方')}）",
-        f"RSI(14)：{last['RSI']:.0f}",
+        f"KD：K={last['K']:.1f}／D={last['D']:.1f}（{'K 在 D 上方' if last['K'] > last['D'] else ('K 與 D 持平' if last['K'] == last['D'] else 'K 在 D 下方')}）",
+        f"RSI(14)：{last['RSI']:.1f}",
         f"均線：5MA {last['MA5']:.1f}／10MA {last['MA10']:.1f}／20MA {last['MA20']:.1f}",
     ]
     if not highlights:
-        lines.insert(0, "目前無明顯指標訊號")
+        lines.insert(0, "近 3 日無新交叉或極端區訊號（現況偏向見下）")
     return {"has_signal": bool(highlights), "highlights": highlights, "lines": lines}
+
+
+def signal_tags(price, ma5, ma10, ma20, dif, dea, k, d, rsi, vol_ratio, support):
+    """價格橫幅下精簡標籤列（純顯示）：趨勢/MACD/KD/RSI/量能/支撐。
+
+    tone 只供上色（up=偏多紅、down=偏空綠、warn=警示、flat=中性），
+    不進評分、掃描、推播、紀錄或回測。數值缺失時該標籤顯示「—」。
+    """
+    def _f(v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+        return v if v == v and v not in (float('inf'), float('-inf')) else None
+
+    price, ma5, ma10, ma20 = _f(price), _f(ma5), _f(ma10), _f(ma20)
+    dif, dea, k, d, rsi = _f(dif), _f(dea), _f(k), _f(d), _f(rsi)
+    vol_ratio, support = _f(vol_ratio), _f(support)
+    tags = []
+
+    if price is not None and ma20:
+        bias = (price - ma20) / ma20 * 100
+        if ma5 and ma10 and ma5 > ma10 > ma20:
+            trend, tone = "多頭排列", "up"
+        elif ma5 and ma10 and ma5 < ma10 < ma20:
+            trend, tone = "空頭排列", "down"
+        elif price >= ma20:
+            trend, tone = "月線上", "up"
+        else:
+            trend, tone = "月線下", "down"
+        tags.append({"label": "趨勢", "value": f"{trend}（月線乖離 {bias:+.1f}%）", "tone": tone})
+    else:
+        tags.append({"label": "趨勢", "value": "—", "tone": "flat"})
+
+    if dif is not None and dea is not None:
+        if dif > dea:
+            tags.append({"label": "MACD", "value": "DIF 在 DEA 上（偏多）", "tone": "up"})
+        elif dif < dea:
+            tags.append({"label": "MACD", "value": "DIF 在 DEA 下（偏空）", "tone": "down"})
+        else:
+            tags.append({"label": "MACD", "value": "DIF 與 DEA 持平", "tone": "flat"})
+    else:
+        tags.append({"label": "MACD", "value": "—", "tone": "flat"})
+
+    if k is not None and d is not None:
+        zone = "・超買" if k >= 80 else ("・超賣" if k <= 20 else "")
+        tone = "warn" if k >= 80 else ("up" if k > d else ("down" if k < d else "flat"))
+        state = "K 在 D 上" if k > d else ("K 在 D 下" if k < d else "K 與 D 持平")
+        tags.append({"label": "KD", "value": f"{state} K={k:.1f}／D={d:.1f}{zone}", "tone": tone})
+    else:
+        tags.append({"label": "KD", "value": "—", "tone": "flat"})
+
+    if rsi is not None:
+        zone = "過熱" if rsi > 80 else ("低檔" if rsi < 40 else "中性")
+        tone = "warn" if rsi > 80 else ("down" if rsi < 40 else "flat")
+        tags.append({"label": "RSI", "value": f"{rsi:.1f}（{zone}）", "tone": tone})
+    else:
+        tags.append({"label": "RSI", "value": "—", "tone": "flat"})
+
+    if vol_ratio is not None:
+        state = "爆量" if vol_ratio > 1.5 else ("量增" if vol_ratio >= 1.15 else ("量縮" if vol_ratio < 0.7 else "溫和"))  # 與橫幅量能診斷門檻一致
+        tone = "warn" if vol_ratio > 1.5 else "flat"
+        tags.append({"label": "量能", "value": f"量比 {vol_ratio:.2f}x（{state}）", "tone": tone})
+    else:
+        tags.append({"label": "量能", "value": "—", "tone": "flat"})
+
+    if price is not None and support:
+        buffer_pct = (price - support) / price * 100
+        if price >= support:
+            tags.append({"label": "支撐", "value": f"守住 {support:,.1f}（緩衝 +{buffer_pct:.1f}%）", "tone": "up"})
+        else:
+            tags.append({"label": "支撐", "value": f"失守 {support:,.1f}（{buffer_pct:.1f}%）", "tone": "down"})
+    else:
+        tags.append({"label": "支撐", "value": "—", "tone": "flat"})
+    return tags

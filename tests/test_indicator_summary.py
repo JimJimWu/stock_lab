@@ -10,7 +10,7 @@ class TestIndicatorSummary(unittest.TestCase):
     def test_no_signal(self):
         r = indicator_summary([row(MA5=101, MA10=102, MA20=100)] * 5)
         self.assertFalse(r["has_signal"])
-        self.assertIn("目前無明顯指標訊號", r["lines"][0])
+        self.assertIn("近 3 日無新交叉", r["lines"][0])  # 不與偏多/偏空現況矛盾
 
     def test_macd_and_kd_cross(self):
         rows = [row(DIF=0.0, DEA=0.5, K=40, D=45), row(DIF=1.0, DEA=0.5, K=50, D=45)]
@@ -60,8 +60,8 @@ class TestIndicatorSummary(unittest.TestCase):
         self.assertIn("color:orange", app)
         self.assertIn("color:#60a5fa", app)
         self.assertIn("color:violet", app)
-        self.assertIn("🟢 金叉（偏多）", app)
-        self.assertIn("🔴 死叉（偏空）", app)
+        self.assertIn("DIF 在 DEA 上（偏多）", app)
+        self.assertIn("DIF 在 DEA 下（偏空）", app)
         self.assertEqual(app.count("<b>均線：</b>"), 1)  # 只剩左下彩色摘要，右下小卡已移除
         self.assertEqual(app.count("📌 指標重點摘要"), 2)  # 資料不足分支＋彩色卡標題
 
