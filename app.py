@@ -2587,13 +2587,54 @@ if df is not None and not df.empty:
         )
 
         # 圖表下方指標重點摘要（純顯示，不進評分／訊號）
+        # 彩色卡片整合原右下均線／MACD／KD 小卡，避免左右重複顯示。
         _summary = indicator_summary(df.tail(10).to_dict("records"))
-        st.markdown("**📌 指標重點摘要**（MACD／KD／RSI／均線，僅供對照圖表）")
-        if _summary["highlights"]:
-            for _h in _summary["highlights"]:
-                st.markdown(f"- {_h}")
-        for _line in _summary["lines"]:
-            st.caption(_line)
+        if any("資料不足" in _line for _line in _summary["lines"]):
+            st.markdown("**📌 指標重點摘要**（MACD／KD／RSI／均線，僅供對照圖表）")
+            st.caption(_summary["lines"][0])
+        else:
+            def _chip_color(text):
+                if any(k in text for k in ("死亡交叉", "空頭排列", "超買", "過熱")):
+                    return "#f87171"
+                if any(k in text for k in ("超賣", "低檔")):
+                    return "#38bdf8"
+                return "#4ade80"
+
+            _chips = "".join(
+                f'<span style="display:inline-block; margin:2px 4px 2px 0; padding:2px 9px; '
+                f'border-radius:999px; border:1px solid {_chip_color(_h)}; '
+                f'color:{_chip_color(_h)}; font-size:12.5px; font-weight:700;">{_h}</span>'
+                for _h in _summary["highlights"]
+            ) or '<span style="color:#94a3b8; font-size:13px;">目前無明顯指標訊號</span>'
+            _macd = ('<span style="color:#4ade80; font-weight:800;">🟢 金叉（偏多）</span>'
+                     if last['DIF'] > last['DEA'] else
+                     ('<span style="color:#94a3b8; font-weight:800;">⚪ 持平</span>'
+                      if last['DIF'] == last['DEA'] else
+                      '<span style="color:#f87171; font-weight:800;">🔴 死叉（偏空）</span>'))
+            _kd = ('<span style="color:#4ade80; font-weight:800;">🟢 金叉</span>'
+                   if last['K'] > last['D'] else
+                   ('<span style="color:#94a3b8; font-weight:800;">⚪ 持平</span>'
+                    if last['K'] == last['D'] else
+                    '<span style="color:#f87171; font-weight:800;">🔴 死叉</span>'))
+            _kd_zone = (' <span style="color:#f87171;">超買區</span>' if last['K'] >= 80 else
+                        (' <span style="color:#38bdf8;">超賣區</span>' if last['K'] <= 20 else ''))
+            _rsi_color = "#f87171" if last['RSI'] > 80 else ("#38bdf8" if last['RSI'] < 40 else "#facc15")
+            _rsi_zone = "過熱" if last['RSI'] > 80 else ("低檔" if last['RSI'] < 40 else "中性")
+            st.markdown(f"""
+            <div style="background-color:#0f172a; padding:12px 16px; border-radius:10px;
+                        border:1px solid #334155; border-left:5px solid #38bdf8;
+                        font-size:13.5px; line-height:1.9; color:#cbd5e1;">
+                <b style="color:#e2e8f0; font-size:15px;">📌 指標重點摘要</b>
+                <span style="color:#94a3b8; font-size:12.5px;">（MACD／KD／RSI／均線，僅供對照圖表）</span><br>
+                {_chips}<br>
+                <b>指標：</b> MACD: {_macd} | KD: {_kd}
+                <span style="color:#94a3b8;">K={last['K']:.0f}／D={last['D']:.0f}</span>{_kd_zone}
+                | RSI(14): <span style="color:{_rsi_color}; font-weight:800;">{last['RSI']:.0f}（{_rsi_zone}）</span><br>
+                <b>均線：</b> 5MA: <span style="color:orange; font-weight:700;">{round(last['MA5'], 1)}</span>
+                | 10MA: <span style="color:#60a5fa; font-weight:700;">{round(last['MA10'], 1)}</span>
+                | 20MA: <span style="color:violet; font-weight:700;">{round(last['MA20'], 1)}</span>
+            </div>
+            """, unsafe_allow_html=True)
 
     with col_telemetry:
         # 1. 買賣掛單監控
@@ -2665,13 +2706,6 @@ if df is not None and not df.empty:
         
         if has_divergence:
             custom_diagnostic_card("🔥 偵測到【低檔底背離】", "股價創波段新低但 RSI 拒絕破底，下跌力竭、大戶低吸，醞釀強彈！", "warning")
-
-        st.markdown(f"""
-        <div style="background-color: #0f172a; padding: 10px 14px; border-radius: 8px; border: 1px solid #334155; font-size: 13.5px; line-height: 1.8; color: #cbd5e1;">
-            <b>均線：</b> 5MA: <span style="color:orange;">{round(last['MA5'], 1)}</span> | 10MA: <span style="color:#60a5fa;">{round(last['MA10'], 1)}</span> | 20MA: <span style="color:violet;">{round(last['MA20'], 1)}</span><br>
-            <b>指標：</b> MACD: {'🟢 金叉' if last['DIF'] > last['DEA'] else '🔴 死叉'} | KD: {'🟢 金叉' if last['K'] > last['D'] else '🔴 死叉'}
-        </div>
-        """, unsafe_allow_html=True)
 
     # ===【安插位置：均線分析診斷卡片內部】===
     # 1. 執行葛蘭碧檢測（使用 app.py 主線 DataFrame: df）

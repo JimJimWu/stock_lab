@@ -56,6 +56,14 @@ class TestIndicatorSummary(unittest.TestCase):
         self.assertIn("指標重點摘要", app)
         self.assertIn("50%／50% 只是中性預設", app)
         self.assertIn("無即時掛單資料", app)
+        # 彩色摘要整合原右下小卡：均線分色、金叉死叉分色，且右下重複小卡已移除
+        self.assertIn("color:orange", app)
+        self.assertIn("color:#60a5fa", app)
+        self.assertIn("color:violet", app)
+        self.assertIn("🟢 金叉（偏多）", app)
+        self.assertIn("🔴 死叉（偏空）", app)
+        self.assertEqual(app.count("<b>均線：</b>"), 1)  # 只剩左下彩色摘要，右下小卡已移除
+        self.assertEqual(app.count("📌 指標重點摘要"), 2)  # 資料不足分支＋彩色卡標題
 
 if __name__ == "__main__":
     unittest.main()
