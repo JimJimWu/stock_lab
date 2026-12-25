@@ -23,6 +23,15 @@ from version import APP_VERSION
 
 st.set_page_config(layout="wide", page_title=f"秉諺的黑馬雷達 {APP_VERSION}")
 
+# 版面密度（純顯示）：收緊上下留白與摺疊區塊間距，資訊多但不擠
+st.markdown("""<style>
+.block-container {padding-top: 2.5rem; padding-bottom: 2rem;}
+[data-testid="stExpander"] {margin-bottom: 0.35rem;}
+[data-testid="stSidebar"] [data-testid="stExpander"] {margin-bottom: 0.25rem;}
+.block-container h3 {margin-top: 0.6rem; margin-bottom: 0.4rem;}
+.block-container hr {margin: 0.7rem 0;}
+</style>""", unsafe_allow_html=True)
+
 # --- 背景自動刷新設定 ---
 # 每 300,000 毫秒 (即 5 分鐘) 自動觸發一次 st.rerun()
 # 這會強迫網頁重新抓取最新的 Yahoo 股市數據與籌碼，但不會觸發 AI
@@ -1865,17 +1874,22 @@ with st.sidebar:
     app_mode = st.session_state['app_mode']
     st.sidebar.divider()
 
-    st.sidebar.markdown("### 🌪️ 宏觀環境監控")
     status, drop_pct, close_idx = get_market_weather()
-    
-    if status == "DANGER":
-        st.sidebar.error(f"🔴 **極端警戒 (破月線/重挫)**\n\n大盤: {close_idx:,.0f} 點 ({drop_pct:.2f}%)\n\n系統建議：流動性枯竭風險極高，暫停所有【量能爆發突破】追價策略，提高現金水位。")
-    elif status == "WARNING":
-        st.sidebar.warning(f"🟡 **震盪整理 (測試支撐)**\n\n大盤: {close_idx:,.0f} 點 ({drop_pct:.2f}%)\n\n系統建議：大盤動能放緩，可縮小部位，優先關注【大戶惜售】之抗跌標的。")
-    elif status == "SAFE":
-        st.sidebar.success(f"🟢 **多頭防護網開啟**\n\n大盤: {close_idx:,.0f} 點 (+{drop_pct:.2f}%)\n\n系統建議：月線之上安全運行，雙核心策略可正常執行。")
-    else:
-        st.sidebar.warning("⚠️ **大盤連線暫時異常**\n\nYahoo API 目前無回應。這不會影響您的個股雷達功能，系統將於稍後自動重試。")
+    _macro_title = {
+        "DANGER": f"🌪️ 宏觀環境：🔴 極端警戒（大盤 {close_idx:,.0f} 點 {drop_pct:.2f}%）",
+        "WARNING": f"🌪️ 宏觀環境：🟡 震盪整理（大盤 {close_idx:,.0f} 點 {drop_pct:.2f}%）",
+        "SAFE": f"🌪️ 宏觀環境：🟢 多頭防護網（大盤 {close_idx:,.0f} 點 +{drop_pct:.2f}%）",
+    }.get(status, "🌪️ 宏觀環境：⚠️ 大盤連線異常")
+    # 平常摺疊省側欄空間讓自選清單往上；極端警戒自動展開不藏警告
+    with st.sidebar.expander(_macro_title, expanded=(status == "DANGER")):
+        if status == "DANGER":
+            st.error("🔴 **極端警戒 (破月線/重挫)**\n\n系統建議：流動性枯竭風險極高，暫停所有【量能爆發突破】追價策略，提高現金水位。")
+        elif status == "WARNING":
+            st.warning("🟡 **震盪整理 (測試支撐)**\n\n系統建議：大盤動能放緩，可縮小部位，優先關注【大戶惜售】之抗跌標的。")
+        elif status == "SAFE":
+            st.success("🟢 **多頭防護網開啟**\n\n系統建議：月線之上安全運行，雙核心策略可正常執行。")
+        else:
+            st.warning("⚠️ **大盤連線暫時異常**\n\nYahoo API 目前無回應。這不會影響您的個股雷達功能，系統將於稍後自動重試。")
         
     st.sidebar.divider()
 
@@ -1993,31 +2007,6 @@ with st.sidebar:
                 
     # 3. 📅 歷史數據追蹤
     view_days = st.slider("📅 歷史數據追蹤天數", 30, 240, 90)
-    st.divider()
-    
-    # 4. 🌐 外部情資鏈結
-    with st.expander("🌐 外部戰情資料庫（點擊展開）", expanded=False):
-        st.markdown("### 🌐 外部戰情資料庫")
-        link_col1, link_col2 = st.columns(2)
-        link_col1.link_button("📈 Yahoo 股市", f"https://tw.stock.yahoo.com/quote/{target_sid}", use_container_width=True)
-        link_col2.link_button("💰 財務報表", f"https://goodinfo.tw/tw/StockDetail.asp?STOCK_ID={target_sid}", use_container_width=True)
-    
-        chip_col1, chip_col2 = st.columns(2)
-        chip_col1.link_button(
-            "🕵️ 融資融券", 
-            f"https://goodinfo.tw/tw/ShowMarginChart.asp?STOCK_ID={target_sid}", 
-            use_container_width=True, 
-            type="primary",
-            help="跳轉至 Goodinfo 查看融資、融券餘額與券資比變化。"
-        )
-        chip_col2.link_button(
-            "🏦 三大法人（Goodinfo）", 
-            f"https://goodinfo.tw/tw/ShowBuySaleChart.asp?STOCK_ID={target_sid}", 
-            use_container_width=True, 
-            type="primary",
-            help="跳轉至 Goodinfo 查看外資、投信、自營商買賣超明細。"
-        )
-
     st.divider()
 
 # ==============================================================================
@@ -2732,7 +2721,7 @@ if df is not None and not df.empty:
     # 🌟 【第 3 層：全寬深度決策戰情室】
     # ==============================================================================
     st.divider()
-    st.subheader("📊 量能流向、基本面毛利與實戰決策")
+    st.subheader("📊 量能流向與基本面（毛利・法人・營收）")
     
     col_chip_card, col_fin_card = st.columns(2)
     
@@ -2816,9 +2805,12 @@ if df is not None and not df.empty:
     )
     # 價格與法人方向可能相反，合併卡用中性色，不給單一好壞判定
     custom_diagnostic_card(_card_title, "\n".join(_lines), "info")
-    _link_cols = st.columns(4)
-    for _col, (_label, _url) in zip(_link_cols, build_search_links(clean_sid, display_name)):
-        _col.link_button(_label, _url, use_container_width=True)
+    # 外部連結只放主卡下方一處（側欄不再重複），3 個一列避免擠壓
+    _links = build_search_links(clean_sid, display_name)
+    for _i in range(0, len(_links), 3):
+        _link_cols = st.columns(3)
+        for _col, (_label, _url) in zip(_link_cols, _links[_i:_i + 3]):
+            _col.link_button(_label, _url, use_container_width=True)
 
     # 風報比與 3-3-4 建倉試算
     st.divider()
@@ -3194,75 +3186,73 @@ if df is not None and not df.empty:
     # ==============================================================================
     # 🌟 【第 4 層：底部戰情推播控制台】
     # ==============================================================================
-    st.divider() 
-    st.markdown("""<div style="background: linear-gradient(135deg, #1e293b, #0f172a); padding: 18px 20px; border-radius: 12px; border: 1px solid #475569; margin-top: 10px;">
-    <h3 style="color: #60a5fa; margin: 0 0 10px 0; font-size: 20px; display: flex; align-items: center; gap: 8px;">📡 戰情推播控制台</h3>
-    </div>""", unsafe_allow_html=True)
+    st.divider()
+    with st.expander("📡 戰情推播控制台（手動測試／全體掃描，點擊展開）", expanded=False):
 
-    col_test_btn, col_scan_btn = st.columns(2)
+        col_test_btn, col_scan_btn = st.columns(2)
 
-    with col_test_btn:
-      if st.button(
-          "🔗 發送 Discord 測試訊息",
-          use_container_width=True,
-          help="手動測試網頁與您的 Discord 頻道是否成功對接。",
-      ):
-        test_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
-        test_embed = {
-            "title": "✅ 秉諺的黑馬雷達連線測試",
-            "description": "網頁主端控制台發送成功！手動推播管道運作良好。",
-            "color": 3447003,
-            "footer": {"text": f"測試時間: {test_time}"},
-        }
-        success, msg = send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, test_embed)
-        if success:
-          st.success("✅ " + msg)
-        else:
-          st.error("❌ " + msg)
-    with col_scan_btn:
-        if st.button("🔍 執行全體雷達大掃描", use_container_width=True, help="立即對您自選清單裡的所有股票進行技術、籌碼與跨年毛利訊號的全面掃描。"):
-            with st.spinner("🚀 雷達深度掃描與毛利趨勢運算中..."):
-                daily_candidates = []
-                current_scan_dict = load_stock_dict()
-                for sid, sname in current_scan_dict.items():
-                    res = run_single_scan_signal(sid, sname, DEFAULT_DISCORD_WEBHOOK)
-                    if isinstance(res, dict) and 'score' in res:
-                        daily_candidates.append(res)
-                    time.sleep(0.2)
+        with col_test_btn:
+          if st.button(
+              "🔗 發送 Discord 測試訊息",
+              use_container_width=True,
+              help="手動測試網頁與您的 Discord 頻道是否成功對接。",
+          ):
+            test_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
+            test_embed = {
+                "title": "✅ 秉諺的黑馬雷達連線測試",
+                "description": "網頁主端控制台發送成功！手動推播管道運作良好。",
+                "color": 3447003,
+                "footer": {"text": f"測試時間: {test_time}"},
+            }
+            success, msg = send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, test_embed)
+            if success:
+              st.success("✅ " + msg)
+            else:
+              st.error("❌ " + msg)
+        with col_scan_btn:
+            if st.button("🔍 執行全體雷達大掃描", use_container_width=True, help="立即對您自選清單裡的所有股票進行技術、籌碼與跨年毛利訊號的全面掃描。"):
+                with st.spinner("🚀 雷達深度掃描與毛利趨勢運算中..."):
+                    daily_candidates = []
+                    current_scan_dict = load_stock_dict()
+                    for sid, sname in current_scan_dict.items():
+                        res = run_single_scan_signal(sid, sname, DEFAULT_DISCORD_WEBHOOK)
+                        if isinstance(res, dict) and 'score' in res:
+                            daily_candidates.append(res)
+                        time.sleep(0.2)
                 
-                if daily_candidates:
-                    # P1-6：陷阱不佔 Top3 買訊名額，另走警示推播
-                    buy_candidates, trap_candidates = split_candidates(daily_candidates)
-                    daily_candidates = buy_candidates + trap_candidates
+                    if daily_candidates:
+                        # P1-6：陷阱不佔 Top3 買訊名額，另走警示推播
+                        buy_candidates, trap_candidates = split_candidates(daily_candidates)
+                        daily_candidates = buy_candidates + trap_candidates
 
-                    for stock in daily_candidates:
-                        log_signal_to_csv(stock['sid'], stock['sname'], stock['current_price'], stock['embed'])
+                        for stock in daily_candidates:
+                            log_signal_to_csv(stock['sid'], stock['sname'], stock['current_price'], stock['embed'])
 
-                    top_targets = select_top_buy_candidates(daily_candidates)
-                    push_ok = 0
-                    push_fail = []
-                    for stock in top_targets + trap_candidates:
-                        ok, msg = send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
-                        if ok:
-                            push_ok += 1
-                        else:
-                            push_fail.append(f"{stock['sname']}（{msg}）")
-                        time.sleep(0.5)
+                        top_targets = select_top_buy_candidates(daily_candidates)
+                        push_ok = 0
+                        push_fail = []
+                        for stock in top_targets + trap_candidates:
+                            ok, msg = send_discord_webhook(DEFAULT_DISCORD_WEBHOOK, stock['embed'])
+                            if ok:
+                                push_ok += 1
+                            else:
+                                push_fail.append(f"{stock['sname']}（{msg}）")
+                            time.sleep(0.5)
 
-                    st.success(f"🎉 掃描完成！共偵測到 {len(daily_candidates)} 檔訊號，達標精華 Top {len(top_targets)}、出貨陷阱警示 {len(trap_candidates)} 檔，Discord 實際推播成功 {push_ok} 則。")
-                    if push_fail:
-                        st.error("❌ 以下推播失敗（未假裝成功，請檢查 webhook 後重試）：" + "、".join(push_fail))
-                    if trap_candidates:
-                        st.warning("💀 出貨陷阱警示：" + "、".join(
-                            f"{s['sname']} ({s['sid']})" for s in trap_candidates))
-                    if push_ok:
-                        st.toast(f"✅ 成功推送 {push_ok} 則至 Discord！", icon="🚀")
-                    st.balloons()
-                    time.sleep(2.5)
-                    st.rerun()
-                else:
-                    st.info("💡 目前所有標的指標平穩，未達警報標準。")
-                    st.toast("💤 掃描完畢，目前無異常訊號。", icon="☕")
+                        st.success(f"🎉 掃描完成！共偵測到 {len(daily_candidates)} 檔訊號，達標精華 Top {len(top_targets)}、出貨陷阱警示 {len(trap_candidates)} 檔，Discord 實際推播成功 {push_ok} 則。")
+                        if push_fail:
+                            st.error("❌ 以下推播失敗（未假裝成功，請檢查 webhook 後重試）：" + "、".join(push_fail))
+                        if trap_candidates:
+                            st.warning("💀 出貨陷阱警示：" + "、".join(
+                                f"{s['sname']} ({s['sid']})" for s in trap_candidates))
+                        if push_ok:
+                            st.toast(f"✅ 成功推送 {push_ok} 則至 Discord！", icon="🚀")
+                        st.balloons()
+                        time.sleep(2.5)
+                        st.rerun()
+                    else:
+                        st.info("💡 目前所有標的指標平穩，未達警報標準。")
+                        st.toast("💤 掃描完畢，目前無異常訊號。", icon="☕")
 
 else:
     st.error("❌ 暫時無法加載技術數據，請確認標的代號。")

@@ -14,7 +14,7 @@ class MergedInfoCardTest(unittest.TestCase):
     def setUpClass(cls):
         cls.src = APP.read_text(encoding="utf-8")
         start = cls.src.index("每日自動資訊＋🏦 三大法人買賣超合併一卡")
-        end = cls.src.index("_link_cols = st.columns(4)", start)
+        end = cls.src.index("_links = build_search_links(clean_sid, display_name)", start)
         cls.block = cls.src[start:end]
 
     def test_single_card_call(self):
@@ -41,8 +41,8 @@ class MergedInfoCardTest(unittest.TestCase):
         self.assertIn("FinMind・{_s['date']}", self.block)
 
     def test_links_stay_below_card(self):
-        after = self.src[self.src.index("_link_cols = st.columns(4)"):]
-        self.assertIn("build_search_links(clean_sid, display_name)", after[:400])
+        after = self.src[self.src.index("_links = build_search_links(clean_sid, display_name)"):]
+        self.assertIn("st.columns(3)", after[:400])
 
     def test_failure_paths_still_in_card(self):
         # 法人/營收取不到時仍在同一張卡提示，不另開卡、不中斷

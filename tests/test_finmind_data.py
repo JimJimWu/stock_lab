@@ -136,7 +136,7 @@ class TestMonthRevenue(unittest.TestCase):
         self.assertEqual(seen["params"]["dataset"], "TaiwanStockMonthRevenue")
         self.assertFalse(fetch_month_revenue("2330", getter=lambda *a, **k: _Resp(429, {}))["ok"])
         links = build_search_links("2330", "台積電")
-        self.assertEqual(len(links), 4)
+        self.assertEqual(len(links), 6)
         self.assertTrue(all(u.startswith("https://") for _, u in links))
         self.assertIn("2330", links[2][1])
 
