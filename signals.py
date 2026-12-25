@@ -829,3 +829,83 @@ def detect_rounded_patterns(df_kline, lookback=120, min_depth_pct=0.06,
     for r in results:
         r.pop("_dist", None)
     return results
+
+
+def indicator_summary(rows):
+    """圖表下方指標重點摘要（純顯示）：rows 為舊→新 dict 序列。
+
+    只整理 MACD／KD／RSI／均線排列現況與近 3 日交叉、超買超賣等
+    明顯訊號；不進評分、掃描、推播、紀錄或回測。資料不足或欄位
+    缺失時回傳無明顯訊號，不拋例外。
+    """
+    rows = list(rows or [])
+    if rows:
+        try:
+            last_raw = [float(rows[-1][k]) for k in
+                        ("DIF", "DEA", "K", "D", "RSI", "MA5", "MA10", "MA20")]
+            if any(v != v or v in (float('inf'), float('-inf')) for v in last_raw):
+                raise ValueError
+        except (TypeError, ValueError, KeyError):
+            return {"has_signal": False, "highlights": [],
+                    "lines": ["目前無明顯指標訊號（指標資料不足）"]}
+    clean = []
+    for r in rows:
+        try:
+            clean.append({k: float(r[k]) for k in
+                          ("DIF", "DEA", "K", "D", "RSI", "MA5", "MA10", "MA20")})
+        except (TypeError, ValueError, KeyError):
+            continue
+    # NaN 會讓比較全為 False，視同缺資料剔除
+    clean = [r for r in clean if all(v == v and v not in (float('inf'), float('-inf')) for v in r.values())]
+    if not clean:
+        return {"has_signal": False, "highlights": [],
+                "lines": ["目前無明顯指標訊號（指標資料不足）"]}
+
+    last = clean[-1]
+    highlights = []
+
+    def recent_cross(a, b):
+        """近 3 根 K 內 a 由下往上／由上往下穿越 b，回傳 'up'/'down'/None。"""
+        for i in range(len(clean) - 1, max(0, len(clean) - 4), -1):
+            prev, cur = clean[i - 1], clean[i]
+            if prev[a] <= prev[b] and cur[a] > cur[b]:
+                return "up"
+            if prev[a] >= prev[b] and cur[a] < cur[b]:
+                return "down"
+        return None
+
+    macd_cross = recent_cross("DIF", "DEA")
+    if macd_cross == "up":
+        highlights.append("MACD 近 3 日黃金交叉（波段動能轉強）")
+    elif macd_cross == "down":
+        highlights.append("MACD 近 3 日死亡交叉（波段動能轉弱）")
+
+    kd_cross = recent_cross("K", "D")
+    if kd_cross == "up":
+        highlights.append("KD 近 3 日黃金交叉（短線轉強）")
+    elif kd_cross == "down":
+        highlights.append("KD 近 3 日死亡交叉（短線轉弱）")
+    if last["K"] >= 80:
+        highlights.append(f"KD 超買區（K={last['K']:.0f}，留意過熱拉回）")
+    elif last["K"] <= 20:
+        highlights.append(f"KD 超賣區（K={last['K']:.0f}，留意低檔反彈）")
+
+    if last["RSI"] > 80:
+        highlights.append(f"RSI 過熱（{last['RSI']:.0f}，追高風險高）")
+    elif last["RSI"] < 40:
+        highlights.append(f"RSI 低檔（{last['RSI']:.0f}，屬超跌區）")
+
+    if last["MA5"] > last["MA10"] > last["MA20"]:
+        highlights.append("均線多頭排列（5MA＞10MA＞20MA）")
+    elif last["MA5"] < last["MA10"] < last["MA20"]:
+        highlights.append("均線空頭排列（5MA＜10MA＜20MA）")
+
+    lines = [
+        f"MACD：{'DIF 在 DEA 上方（偏多）' if last['DIF'] > last['DEA'] else ('DIF 與 DEA 持平' if last['DIF'] == last['DEA'] else 'DIF 在 DEA 下方（偏空）')}",
+        f"KD：K={last['K']:.0f}／D={last['D']:.0f}（{'K 在 D 上方' if last['K'] > last['D'] else ('K 與 D 持平' if last['K'] == last['D'] else 'K 在 D 下方')}）",
+        f"RSI(14)：{last['RSI']:.0f}",
+        f"均線：5MA {last['MA5']:.1f}／10MA {last['MA10']:.1f}／20MA {last['MA20']:.1f}",
+    ]
+    if not highlights:
+        lines.insert(0, "目前無明顯指標訊號")
+    return {"has_signal": bool(highlights), "highlights": highlights, "lines": lines}
