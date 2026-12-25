@@ -158,4 +158,4 @@ streamlit run app.py
 
 相依套件已鎖版本範圍（`requirements.txt`）；需於 Streamlit Secrets 設定 `GEMINI_API_KEY`、`GSPREAD_JSON`、`SHEET_URL`，Discord 推播另設 `DISCORD_WEBHOOK`。
 
-- 🗓️ 每日自動資訊卡：價格變化＋三大法人＋月營收（FinMind）＋搜尋連結，開頁自動更新、不用 AI 不吃 token，唯讀不進評分。
+- 🗓️ 每日自動資訊・三大法人合併卡：價格變化＋三大法人買賣超（最新日與近 5 日累計）＋月營收（FinMind）＋搜尋連結，一張卡講完不重複，開頁自動更新、不用 AI 不吃 token，唯讀不進評分。

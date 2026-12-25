@@ -2783,29 +2783,24 @@ if df is not None and not df.empty:
                         if fin_trend["quarterly_gm_dict"]:
                             st.line_chart(pd.Series(fin_trend["quarterly_gm_dict"], name="單季毛利率(%)"))
 
-    # 三大法人買賣超（FinMind 真實資料，唯讀顯示、不進評分）
+    # 🗓️ 每日自動資訊＋🏦 三大法人買賣超合併一卡（FinMind 真實資料，
+    # 不用 AI、不吃 token，唯讀顯示、不進評分；避免兩卡重複講法人合計）
     _fm = get_finmind_institutional(clean_sid)
-    if _fm.get("ok"):
-        _s = _fm["summary"]
-        custom_diagnostic_card(
-            f"🏦 三大法人買賣超（FinMind・{_s['date']}，唯讀參考、不進評分）",
-            f"🌍 外資（含外資自營）： {_s['foreign_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['foreign_5d_lots']:+,.0f} 張）\n"
-            f"🏛️ 投信： {_s['trust_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['trust_5d_lots']:+,.0f} 張）\n"
-            f"🏢 自營商（自行＋避險）： {_s['dealer_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['dealer_5d_lots']:+,.0f} 張）\n"
-            f"🧮 三大法人合計： {_s['total_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['total_5d_lots']:+,.0f} 張）\n"
-            "💡 白話看：正數＝買超（買比賣多）、負數＝賣超。資料平日約 20:00 更新，"
-            "盤中看到的多為前一交易日；此卡僅供對照量能流向，不影響訊號與評分。",
-            "success" if _s["total_lots"] >= 0 else "warning",
-        )
-    else:
-        st.caption(f"🏦 三大法人買賣超（FinMind）：暫時取不到（{_fm.get('error', '未知原因')}），不影響其他功能。")
-
-    # 🗓️ 每日自動資訊卡（不用 AI、不吃 token，唯讀不進評分）
     _rev = get_finmind_month_revenue(clean_sid)
     _lines = [f"💹 價格變化： {round(current_price, 2)}（{diff:+.2f} / {diff_pct:+.2f}%）"]
     if _fm.get("ok"):
-        _lines.append(f"🏦 三大法人（{_s['date']}）：合計 {_s['total_lots']:+,.0f} 張"
-                      f"（外資 {_s['foreign_lots']:+,.0f}／投信 {_s['trust_lots']:+,.0f}／自營 {_s['dealer_lots']:+,.0f}）")
+        _s = _fm["summary"]
+        _card_title = (f"🗓️ 每日自動資訊（{today_tw().isoformat()}）・🏦 三大法人買賣超"
+                       f"（FinMind・{_s['date']}，唯讀參考、不進評分）")
+        _lines += [
+            f"🌍 外資（含外資自營）： {_s['foreign_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['foreign_5d_lots']:+,.0f} 張）",
+            f"🏛️ 投信： {_s['trust_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['trust_5d_lots']:+,.0f} 張）",
+            f"🏢 自營商（自行＋避險）： {_s['dealer_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['dealer_5d_lots']:+,.0f} 張）",
+            f"🧮 三大法人合計： {_s['total_lots']:+,.0f} 張（近 {_s['days']} 日累計 {_s['total_5d_lots']:+,.0f} 張）",
+        ]
+    else:
+        _card_title = f"🗓️ 每日自動資訊（{today_tw().isoformat()}，唯讀參考、不進評分）"
+        _lines.append(f"🏦 三大法人買賣超（FinMind）：暫時取不到（{_fm.get('error', '未知原因')}），不影響其他功能。")
     if _rev.get("ok"):
         _r = _rev["summary"]
         _mom = f"{_r['mom_pct']:+.1f}%" if _r["mom_pct"] is not None else "—"
@@ -2814,12 +2809,13 @@ if df is not None and not df.empty:
                       f"（月增 {_mom}／年增 {_yoy}）")
     else:
         _lines.append(f"🧾 月營收：暫時取不到（{_rev.get('error', '未知原因')}）")
-    _lines.append("💡 每天開頁自動更新，不用按 AI、不吃 token；想看新聞點下方連結。")
-    custom_diagnostic_card(
-        f"🗓️ 每日自動資訊（{today_tw().isoformat()}，唯讀參考、不進評分）",
-        "\n".join(_lines),
-        "success" if diff >= 0 else "warning",
+    _lines.append(
+        "💡 白話看：法人正數＝買超（買比賣多）、負數＝賣超。法人資料平日約 20:00 更新，"
+        "盤中看到的多為前一交易日；此卡每天開頁自動更新、不用按 AI、不吃 token，"
+        "僅供對照量能流向，不影響訊號與評分，想看新聞點下方連結。"
     )
+    # 價格與法人方向可能相反，合併卡用中性色，不給單一好壞判定
+    custom_diagnostic_card(_card_title, "\n".join(_lines), "info")
     _link_cols = st.columns(4)
     for _col, (_label, _url) in zip(_link_cols, build_search_links(clean_sid, display_name)):
         _col.link_button(_label, _url, use_container_width=True)
