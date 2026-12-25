@@ -107,6 +107,7 @@ from signals import (
     detect_double_patterns,
     detect_rounded_patterns,
     detect_granville_signals,
+    indicator_summary,
     granville_annotation,
     flow_score,
     golden_star_series,
@@ -2585,6 +2586,15 @@ if df is not None and not df.empty:
             config={"displayModeBar": False}
         )
 
+        # 圖表下方指標重點摘要（純顯示，不進評分／訊號）
+        _summary = indicator_summary(df.tail(10).to_dict("records"))
+        st.markdown("**📌 指標重點摘要**（MACD／KD／RSI／均線，僅供對照圖表）")
+        if _summary["highlights"]:
+            for _h in _summary["highlights"]:
+                st.markdown(f"- {_h}")
+        for _line in _summary["lines"]:
+            st.caption(_line)
+
     with col_telemetry:
         # 1. 買賣掛單監控
         st.subheader("⚖️ 買賣掛單監控")
@@ -2602,8 +2612,9 @@ if df is not None and not df.empty:
             st.write(f"委買比例: `{b_percent}%` vs 委賣比例: `{100-b_percent}%`")
             st.progress(b_percent / 100)
         else:
-            st.write("委買比例: `50.0%` vs 委賣比例: `50.0%`")
+            st.write("委買／委賣比例：無即時掛單資料（中性顯示 `50.0%` / `50.0%`）")
             st.progress(0.5)
+        st.caption("ℹ️ 掛單盤中約每 60 秒更新一次；休市或無即時掛單時顯示的 50%／50% 只是中性預設，不代表買賣力道相等。")
 
         # 2. 量能動態診斷
         st.divider()
