@@ -131,22 +131,30 @@ def rule_template_report(stock, price, diff_pct, ma20, bias20, rsi, vol_ratio,
                          support, rr, flow_text, gm_text):
     """規則模板戰略報告（不用 AI、不吃 token）：依乖離/RSI/量比/盈虧比給結論。"""
     try:
-        bias = float(bias20); r = float(rsi); vr = float(vol_ratio); ratio = float(rr)
+        bias = float(bias20); r = float(rsi); vr = float(vol_ratio)
     except Exception:
-        bias, r, vr, ratio = 0.0, 50.0, 1.0, 0.0
+        bias, r, vr = 0.0, 50.0, 1.0
+    try:
+        ratio = float(rr)
+    except Exception:
+        ratio = None  # 風報比不適用：不得推向積極買進
     if bias >= 10 or r >= 75:
         stance = "觀望勿追（乖離/RSI 過熱）"
     elif bias <= -5 and r <= 40:
         stance = "拉回分批佈局（低檔區，仍須守停損）"
-    elif bias > 0 and vr >= 1.15 and ratio >= 1.5:
+    elif bias > 0 and vr >= 1.15 and ratio is not None and ratio >= 1.5:
         stance = "積極買進（站上月線、帶量、盈虧比佳）"
     elif bias < 0:
         stance = "觀望（月線之下，等站回再說）"
     else:
         stance = "拉回分批佈局（中性偏多，不追高）"
-    stop = round(float(support) * 0.97, 2) if support else "—"
+    try:
+        stop = round(float(support) * 0.97, 2) if support else "—（無下檔支撐，不適用）"
+    except Exception:
+        stop = "—（無下檔支撐，不適用）"
+    rr_text = f"1:{rr}" if ratio is not None else "不適用（無下檔支撐或上檔空間<=0）"
     return (f"【規則模板報告・不用 AI】{stock} 現價 {price}（{diff_pct}%）\n"
             f"1. 多空位階：{stance}\n"
             f"2. 依據：月線 {ma20}、乖離 {bias20}%、RSI {rsi}、量比 {vol_ratio}x、"
             f"量能流向 {flow_text}、毛利 {gm_text}\n"
-            f"3. 紀律：支撐 {support}、盈虧比 1:{rr}、停損參考 {stop}（支撐下 3%）")
+            f"3. 紀律：下檔支撐 {support if support else '無'}、盈虧比 {rr_text}、停損參考 {stop}（下檔支撐下 3%）")

@@ -74,3 +74,87 @@ def calculate_structural_support(df):
     except Exception:
         fallback = float(df['Close'].iloc[-1]) * 0.95 if df is not None and not df.empty else 0.0
         return round(fallback, 2), "系統預設支撐"
+
+
+def find_downside_support(current_price, candidates, min_distance_pct=1.0):
+    """下檔支撐（B 案）：候選中取現價下方最近者。
+
+    candidates: {名稱: 價格}。只收 0 < 價格 <= 現價*(1-min_distance_pct%)
+    者（至少低 1%，避免貼身支撐造出假風報比）；NaN/inf/None 跳過。
+    回傳 (價格, 名稱)；找不到回 (None, None)。
+    與結構分水嶺（60MA，可在現價上方）是不同概念，不可混用。
+    """
+    import math
+    try:
+        cur = float(current_price)
+    except Exception:
+        return None, None
+    if not math.isfinite(cur) or cur <= 0:
+        return None, None
+    cap = cur * (1 - min_distance_pct / 100.0)
+    best = (None, None)
+    for name, value in (candidates or {}).items():
+        try:
+            v = float(value)
+        except Exception:
+            continue
+        if math.isfinite(v) and 0 < v <= cap and (best[0] is None or v > best[0]):
+            best = (round(v, 2), name)
+    return best
+
+
+def risk_reward(current_price, high_60d, downside_support):
+    """風報比純函式：不用 1% 下限造假。
+
+    上檔<=0 或無下檔支撐時 rr=None（不適用）；downside 照實際距離。
+    回傳 dict(upside_pct, downside_pct, rr)，不適用欄位為 None。
+    """
+    import math
+    out = {"upside_pct": None, "downside_pct": None, "rr": None}
+    try:
+        cur, high = float(current_price), float(high_60d)
+    except Exception:
+        return out
+    if not (math.isfinite(cur) and math.isfinite(high)) or cur <= 0:
+        return out
+    upside = round((high - cur) / cur * 100, 2)
+    if upside > 0:
+        out["upside_pct"] = upside
+    if downside_support is not None:
+        try:
+            down = float(downside_support)
+        except Exception:
+            down = float("nan")
+        if math.isfinite(down) and 0 < down < cur:
+            out["downside_pct"] = round((cur - down) / cur * 100, 2)
+    if out["upside_pct"] and out["downside_pct"]:
+        out["rr"] = round(out["upside_pct"] / out["downside_pct"], 2)
+    return out
+
+
+def staged_entry(current_price, ma5, ma20, downside_support):
+    """3-3-4 分批價：保證 p1>=p2>=p3>停損，且都在現價以下或等於現價。
+
+    p3=下檔支撐、停損=p3*0.97；p2 取 20MA（須介於 p1/p3 間，否則取中點）；
+    無下檔支撐回全 None（不適用，不列高於現價的批次價）。
+    """
+    import math
+    none = {"p1": None, "p2": None, "p3": None, "stop": None}
+    try:
+        cur, down = float(current_price), float(downside_support)
+    except Exception:
+        return none
+    if not (math.isfinite(cur) and math.isfinite(down)) or not (0 < down < cur):
+        return none
+    def _f(v, default):
+        try:
+            v = float(v)
+            return v if math.isfinite(v) and v > 0 else default
+        except Exception:
+            return default
+    p1 = round(min(cur, _f(ma5, cur)), 2)
+    if p1 <= down:
+        p1 = round(cur, 2)
+    m20 = _f(ma20, None)
+    p2 = round(m20, 2) if (m20 is not None and down < m20 < p1) else round((p1 + down) / 2, 2)
+    return {"p1": p1, "p2": p2, "p3": round(down, 2), "stop": round(down * 0.97, 2)}
