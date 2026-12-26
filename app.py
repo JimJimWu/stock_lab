@@ -125,7 +125,7 @@ from signals import (
     split_candidates,
     volume_flow,
 )
-from data_layer import calculate_composite_score, calculate_structural_support
+from data_layer import calculate_composite_score, calculate_structural_support, find_downside_support, risk_reward, staged_entry
 from ticker_map import suffix_candidates, ticker_candidates
 from backtest_core import (
     COST_PCT as BACKTEST_COST_PCT,
@@ -3005,10 +3005,18 @@ if df is not None and not df.empty:
     ma_spread_pct = round(((ma_max - ma_min) / ma_min) * 100, 2) if ma_min > 0 else 99.0
     
     high_60d = round(float(df.tail(60)['High'].max()), 2)
-    upside_pct = max(round(((high_60d - current_price) / current_price) * 100, 2), 1.0)
-    downside_pct = max(round(((current_price - weighted_support) / current_price) * 100, 2), 1.0)
-    rr_ratio = round(upside_pct / downside_pct, 2)
-    
+    # B 案：結構分水嶺（60MA，可在現價上方）與下檔支撐分開。
+    # 下檔支撐候選取現價下方至少 1% 的最近者；找不到就不適用，不用 1% 下限造假。
+    ma240_val = round(float(last['MA240']), 2) if 'MA240' in last and pd.notna(last['MA240']) else None
+    low_60d = round(float(df.tail(60)['Low'].min()), 2)
+    downside_support, downside_name = find_downside_support(current_price, {
+        "結構支撐": weighted_support, "20MA": ma20_val, "60MA": ma60_val,
+        "240MA": ma240_val, "近60日波段低點": low_60d})
+    _rr = risk_reward(current_price, high_60d, downside_support)
+    upside_pct, downside_pct, rr_ratio = _rr["upside_pct"], _rr["downside_pct"], _rr["rr"]
+    rr_text = ("1 : <0.01" if rr_ratio == 0 else f"1 : {rr_ratio}") if rr_ratio is not None else "不適用"
+    _struct_state = "守住" if current_price >= weighted_support else "失守"
+
     col_rr, col_entry = st.columns(2)
     with col_rr:
         if bias_20 > 15.0:
@@ -3017,33 +3025,43 @@ if df is not None and not df.empty:
         elif ma_spread_pct <= 3.0 and current_price >= ma20_val:
             rr_tag = "🌟 均線極致糾結突破（黃金起漲點）"
             rr_color = "success"
-        elif rr_ratio >= 2.0 and current_price >= weighted_support:
-            rr_tag = f"✅ 風報比極佳（盈虧比 1 : {rr_ratio}）"
+        elif rr_ratio is not None and rr_ratio >= 2.0 and current_price >= weighted_support:
+            rr_tag = f"✅ 風報比極佳（盈虧比 {rr_text}）"
             rr_color = "success"
-        else:
-            rr_tag = f"⚖️ 區間博弈位階（盈虧比 1 : {rr_ratio}）"
+        elif rr_ratio is None:
+            rr_tag = "⚖️ 風報比不適用（無下檔支撐或上檔空間<=0）"
             rr_color = "info"
-            
+        else:
+            rr_tag = f"⚖️ 區間博弈位階（盈虧比 {rr_text}）"
+            rr_color = "info"
+
+        _up_line = (f"🎯 上檔前高空間 ({high_60d}元)： +{upside_pct}%"
+                    if upside_pct is not None else f"🎯 上檔前高 ({high_60d}元)：已無空間（<=0）")
+        _down_line = (f"🛡️ 下檔防線風險（{downside_name} {downside_support}元）： -{downside_pct}%"
+                      if downside_support is not None else "🛡️ 下檔防線：找不到現價下方至少 1% 的支撐")
         custom_diagnostic_card(
             f"📐 位階與風報比：{rr_tag}",
             f"📏 月線乖離率 (20MA BIAS)： {bias_20:+.2f}%  |  🔗 均線糾結度： {ma_spread_pct}%\n"
-            f"🎯 上檔前高空間 ({high_60d}元)： +{upside_pct}%  |  🛡️ 下檔防線風險 ({weighted_support}元)： -{downside_pct}%\n"
-            f"💡 實戰判定： {'均線糾結壓縮完成，具備波段爆發力！' if ma_spread_pct <= 3.0 else ('正乖離過熱，建議等待拉回月線再佈局。' if bias_20 > 15 else '嚴守關鍵結構支撐，盈虧比大於 2 倍時具高期望值。')}",
+            f"{_up_line}  |  {_down_line}\n"
+            f"🧭 結構分水嶺 ({weighted_support}元)：{_struct_state}（與下檔支撐分開看）\n"
+            f"💡 實戰判定： {'均線糾結壓縮完成，具備波段爆發力！' if ma_spread_pct <= 3.0 else ('正乖離過熱，建議等待拉回月線再佈局。' if bias_20 > 15 else '盈虧比大於 2 倍時具高期望值；跌破下檔支撐就停損。')}",
             rr_color
         )
-        
+
     with col_entry:
-        p1_price = round(min(current_price, ma5_val), 2)
-        p2_price = ma20_val
-        p3_price = round(max(ma60_val, weighted_support), 2)
-        stop_loss_price = round(weighted_support * 0.97, 2)
-        
+        _staged = staged_entry(current_price, ma5_val, ma20_val, downside_support)
+        if _staged["p3"] is None:
+            _entry_body = ("找不到現價下方至少 1% 的下檔支撐，3-3-4 試算不適用。\n"
+                           f"先等站回結構分水嶺 {weighted_support} 元，或等下方支撐形成再分批。")
+        else:
+            _entry_body = (
+                f"🥇 第一批試單 (30% 資金・5MA／現價試單)： 約 {_staged['p1']} 元\n"
+                f"🥈 第二批加碼 (30% 資金)： 約 {_staged['p2']} 元\n"
+                f"🥉 第三批重倉 (40% 資金・下檔支撐 {downside_name})：約 {_staged['p3']} 元\n"
+                f"🛑 鐵血停損線 (收盤實質跌破下檔支撐 3%)： {_staged['stop']} 元")
         custom_diagnostic_card(
             "🪜 3-3-4 機構分批建倉與停損試算",
-            f"🥇 第一批試單 (30% 資金・5MA 動能區)： 約 {p1_price} 元\n"
-            f"🥈 第二批加碼 (30% 資金・20MA 月線支撐)： 約 {p2_price} 元\n"
-            f"🥉 第三批重倉 (40% 資金・關鍵結構支撐)：約 {p3_price} 元\n" # 👈 將莊家防線改為關鍵結構支撐
-            f"🛑 鐵血停損線 (收盤實質跌破支撐 3%)： {stop_loss_price} 元",    # 👈 同步修改防線為支撐
+            _entry_body,
             "warning"
         )
 
@@ -3246,13 +3264,13 @@ if df is not None and not df.empty:
     _ai_cur = _ai_archive.get(display_name)
     _ai_summary = f"本檔報告 {_ai_cur['timestamp'][:10]}" if _ai_cur else "本檔尚無報告"
     with st.expander(f"戰略報告｜{_ai_summary}", expanded=False):
-        st.info(rule_template_report(display_name, current_price, diff_pct, ma20_val, bias_20, rsi_val, round(vol_ratio, 2), weighted_support, rr_ratio, f"{chip_results['net_buy_5d']} ({chip_results['inst_status']})", fin_trend['status_tag']))
+        st.info(rule_template_report(display_name, current_price, diff_pct, ma20_val, bias_20, rsi_val, round(vol_ratio, 2), downside_support, rr_ratio, f"{chip_results['net_buy_5d']} ({chip_results['inst_status']})", fin_trend['status_tag']))
         # 2. 觸發生成新報告按鈕
         if st.button("🧠 （可選）召喚 AI 戰略官加強版報告 (消耗 1 次額度)", use_container_width=True):
             _fp = report_fingerprint(display_name, today_tw().isoformat(), {
                 "price": current_price, "ma20": ma20_val, "bias20": bias_20,
                 "rsi": rsi_val, "vol_ratio": round(vol_ratio, 2),
-                "support": weighted_support, "rr": rr_ratio,
+                "support": downside_support, "rr": rr_ratio,
                 "flow": chip_results['net_buy_5d'], "gm": fin_trend['latest_gm']})
             if should_reuse(st.session_state["ai_reports_archive"].get(display_name), _fp):
                 st.toast("♻️ 輸入未實質變化，重用今日報告，未消耗額度")
@@ -3269,7 +3287,7 @@ if df is not None and not df.empty:
                     你現在是『🐎 黑馬雷達』首席量化操盤手。請根據以下【確切已知事實】為吳秉諺產出簡潔犀利的買賣決策報告：
                     - 標的：{display_name}，現價：{current_price} 元（漲跌：{diff_pct}%）
                     - 均線與指標：5MA={ma5_val}, 20MA={ma20_val} (月線乖離率 {bias_20}%), 60MA={ma60_val}, RSI={rsi_val}, 均線糾結度={ma_spread_pct}%
-                    - 量價與防線：今日量比={round(vol_ratio, 2)}x ({vol_diag_msg})，關鍵結構支撐={weighted_support}元，盈虧比=1:{rr_ratio}
+                    - 量價與防線：今日量比={round(vol_ratio, 2)}x ({vol_diag_msg})，結構分水嶺={weighted_support}元（{_struct_state}），下檔支撐={f'{downside_name} {downside_support}元' if downside_support is not None else '無（找不到現價下方至少 1% 的支撐）'}，盈虧比={rr_text}（不適用時不得當買進理由）
                     - 量能流向（非法人買賣超）：近5日{chip_results['net_buy_5d']} ({chip_results['inst_status']})，法人持股={round(inst_hold_val, 1) if isinstance(inst_hold_val, (int, float)) else 0}%
                     - 財報與毛利趨勢：{fin_trend['status_tag']}，歷年毛利={ann_gm_text}，營業利益率={fin_trend['latest_opm']}%，診斷={fin_trend['diagnosis_text']}
                 
