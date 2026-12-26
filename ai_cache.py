@@ -168,8 +168,8 @@ def rule_template_report(stock, price, diff_pct, ma20, bias20, rsi, vol_ratio,
 import concurrent.futures as _futures
 import time as _time
 
-AI_CALL_TIMEOUT = 120      # 單次 AI 呼叫最久等 120 秒
-AI_TOTAL_TIMEOUT = 180     # 含重試的總時限封頂
+AI_CALL_TIMEOUT = 90       # 單次 AI 呼叫最久等 90 秒
+AI_TOTAL_TIMEOUT = 120     # 含重試/換模型的總時限封頂（須小於排程單檔等待 3 分鐘，錯誤才浮得出來）
 AI_MAX_ATTEMPTS = 2
 
 
@@ -227,3 +227,39 @@ def call_ai_with_timeout(call_fn, per_attempt_timeout=AI_CALL_TIMEOUT,
             raise
         finally:
             executor.shutdown(wait=False)
+
+
+# --- 百科生成結果持久顯示（2026-12-26 4958 失敗訊息被 rerun 吞掉）---
+# 失敗訊息若只畫在按鈕區塊，下一次 rerun 按鈕回傳 False 就整塊消失，
+# 事後只剩「未建檔」無從回溯。結果存進 session_state（dict-like），
+# 在按鈕區塊外依股票代號顯示，直到該檔下一次生成覆蓋為止。
+ENC_RESULT_KEY = "encyclopedia_last_result"
+
+
+def record_encyclopedia_result(state, sid, success, message, when=""):
+    """把生成結果存入 state（session_state 或一般 dict），回傳紀錄。
+
+    per-sid dict：排程一天最多 4 檔依序生成，前一檔的失敗不能被
+    後一檔的成功覆蓋掉（單槽記錄正是 4958 教訓的變體）。
+    """
+    record = {"sid": str(sid), "success": bool(success),
+              "message": str(message)[:500], "when": str(when)}
+    results = state.get(ENC_RESULT_KEY)
+    if not isinstance(results, dict):
+        results = {}
+    results[str(sid)] = record
+    state[ENC_RESULT_KEY] = results
+    return record
+
+
+def encyclopedia_result_for(state, sid):
+    """取該檔最近一次生成結果；別檔的結果不顯示，避免殘影誤導。"""
+    results = state.get(ENC_RESULT_KEY) if hasattr(state, "get") else None
+    if not isinstance(results, dict):
+        return None
+    return results.get(str(sid))
+
+
+def format_ai_error(model_name, err):
+    """錯誤原文含模型名與例外類型，方便分辨額度/逾時/解析。"""
+    return f"模型 {model_name}／{type(err).__name__}：{err}"
