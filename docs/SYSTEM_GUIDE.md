@@ -1,4 +1,4 @@
-# 秉諺的黑馬雷達 V46 系統說明
+# 秉諺的黑馬雷達 V47 系統說明
 
 寫給使用者本人看的操作與定義說明。數字以程式現況為準；未實作的功能會明講，不誇大。
 
@@ -17,7 +17,7 @@
   - `signal_log.py`：訊號 CSV 去重、tracker、精英名單、Discord 重試。
   - `perf_cache.py`：TTL 快取（成功長快取、失敗短快取）。
   - `ticker_map.py`：上市 .TW／上櫃 .TWO 後綴依官方名單對照。
-  - `version.py`：版本號單一來源（目前 V46）。
+  - `version.py`：版本號單一來源（目前 V47）。
 - 資料檔（根目錄）：`watchlist.json` 自選股、`industry_db.json` AI 產業百科（皆與 Google Sheets 同步）、`full_market_dict.json` 全市場名單、`signal_history.csv` 訊號原始紀錄（唯讀）、`signal_history_backtest.csv` 回測報表、`tracker_state.json` 推播去重狀態、`radar_elite.json` 精英名單。
 - 資料夾：`docs/` 說明文件、`tests/` 單元測試、`archive/` 封存資料（紀元重置前的舊訊號與報表在 `archive/pre-v46-2026-12-18/`）。
 

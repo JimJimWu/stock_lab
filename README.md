@@ -1,9 +1,9 @@
-# 🐎 秉諺的黑馬雷達 (BlackHorse Radar) V46
+# 🐎 秉諺的黑馬雷達 (BlackHorse Radar) V47
 
 > **專為台股打造的 AI 自動化量化雷達・戰情儀表板與回測決策系統**
 > 核心哲學：**「技術籌碼抓動能・跨年毛利護長線・雙管齊下防雜訊・分批建倉控風報」**
 >
-> 版本號單一來源：`version.py` 的 `APP_VERSION`，app 標題、側欄與本文件共用。V46 標記 2026-12-18 七批修復（資料安全、時區假 K、訊號語意、回測可信度、推播可靠性、CI 鎖版、效能與文件對齊）完成後的版本。
+> 版本號單一來源：`version.py` 的 `APP_VERSION`，app 標題、側欄與本文件共用。V46 標記 2026-12-18 七批修復（資料安全、時區假 K、訊號語意、回測可信度、推播可靠性、CI 鎖版、效能與文件對齊）完成後的版本。V47（2026-12-26）為風報比下檔支撐與百科逾時修復，紀元與樣本定義不變。
 
 ---
 
@@ -32,7 +32,7 @@
 | `signal_log.py` | 訊號 CSV 去重、tracker、精英名單、Discord 推播重試 |
 | `perf_cache.py` | 手動 TTL 快取（成功長快取、失敗短快取） |
 | `ticker_map.py` | 上市 `.TW`／上櫃 `.TWO` 後綴依官方名單對照 |
-| `version.py` | 版本號單一來源（`APP_VERSION`，目前 V46） |
+| `version.py` | 版本號單一來源（`APP_VERSION`，目前 V47） |
 | `finmind_data.py` | FinMind 三大法人買賣超（儀表板唯讀顯示，不進評分/掃描；token 可選，Secrets/環境變數 `FINMIND_TOKEN`） |
 
 ### 資料檔
