@@ -136,7 +136,7 @@ from backtest_core import (
 )
 from validation import walk_forward_validation
 from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
-from ai_cache import AITimeoutError, call_ai_with_timeout, encyclopedia_fresh, encyclopedia_guard, is_quota_error, parse_ai_json, report_fingerprint, rule_template_report, should_reuse
+from ai_cache import AI_CALL_TIMEOUT, AI_TOTAL_TIMEOUT, AITimeoutError, call_ai_with_timeout, encyclopedia_fresh, encyclopedia_guard, encyclopedia_result_for, format_ai_error, is_quota_error, parse_ai_json, record_encyclopedia_result, report_fingerprint, rule_template_report, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -523,7 +523,7 @@ def generate_ai_insights(company_name, summary):
     run_list = ['gemini-2.5-flash']
 
     last_err = ""
-    _ai_deadline = time.monotonic() + 180  # 跨模型共用總時限
+    _ai_deadline = time.monotonic() + AI_TOTAL_TIMEOUT  # 跨模型共用總時限 120 秒
     for model_name in run_list:
         try:
             model = genai.GenerativeModel(
@@ -533,11 +533,11 @@ def generate_ai_insights(company_name, summary):
             )
             _remaining = _ai_deadline - time.monotonic()
             if _remaining <= 0:
-                raise AITimeoutError("AI 呼叫總時限 180 秒已到，未寫入，可稍後再試")
+                raise AITimeoutError(f"AI 呼叫總時限 {AI_TOTAL_TIMEOUT} 秒已到，未寫入，可稍後再試")
             response = call_ai_with_timeout(
                 lambda t: model.generate_content(
                     prompt, request_options={"timeout": t}),
-                per_attempt_timeout=min(120, _remaining),
+                per_attempt_timeout=min(AI_CALL_TIMEOUT, _remaining),
                 total_timeout=_remaining)
             ai_dict = parse_ai_json(response.text)
             if ai_dict is None:
@@ -545,7 +545,7 @@ def generate_ai_insights(company_name, summary):
             ai_dict['source_url'] = source_url
             return ai_dict
         except Exception as e:
-            last_err = str(e)
+            last_err = format_ai_error(model_name, e)
             # 逾時/額度都不重試：逾時原呼叫可能仍耗額度，429 重試只會洗額度
             if isinstance(e, AITimeoutError) or is_quota_error(e):
                 break
@@ -727,7 +727,7 @@ def auto_update_industry_db(sid, on_stage=None):
     
     prompt_context = "請提供以下台股公司的產業分析 (JSON格式: company_brief, overview, value_chain, competitors, drivers)。"
     if on_stage:
-        on_stage("🤖 正在呼叫 AI 生成（最久約 3 分鐘，逾時停止等待）…", 50)
+        on_stage("🤖 正在呼叫 AI 生成（最久約 2 分鐘，逾時停止等待）…", 50)
     ai_data = generate_ai_insights(company_name, prompt_context)
     
     if not ai_data or not isinstance(ai_data, dict):
@@ -2106,6 +2106,14 @@ stock_info = db.get(target_sid_str)
 _enc_summary = f"已建檔・更新 {stock_info.get('last_updated', '未知')}" if stock_info else "未建檔"
 st.sidebar.markdown("### AI 產業百科", help="這裡展示由 AI 深度生成的企業基本面...")
 st.sidebar.caption(_enc_summary)
+# 最近一次生成結果持久顯示（不被 rerun 吞掉，2026-12-26 4958 教訓）
+_enc_result = encyclopedia_result_for(st.session_state, target_sid_str)
+if _enc_result:
+    _enc_when = f"（{_enc_result['when']}）" if _enc_result.get("when") else ""
+    if _enc_result["success"]:
+        st.sidebar.success(f"{_enc_result['message']}{_enc_when}")
+    else:
+        st.sidebar.error(f"上次生成失敗{_enc_when}：{_enc_result['message']}")
 
 if stock_info:
     def universal_format(data):
@@ -2184,9 +2192,13 @@ if stock_info:
             st.stop()
         with st.sidebar.status(f"🚀 正在重塑 {target_sid_str} 產業百科...", expanded=True) as status:
             prog_bar = st.progress(0, text="準備發動 AI 引擎...")
-            success, msg = auto_update_industry_db(
-                target_sid_str,
-                on_stage=lambda t, pct=50: prog_bar.progress(pct, text=t))
+            try:
+                success, msg = auto_update_industry_db(
+                    target_sid_str,
+                    on_stage=lambda t, pct=50: prog_bar.progress(pct, text=t))
+            except Exception as _enc_e:
+                success, msg = False, format_ai_error("百科生成", _enc_e)
+            record_encyclopedia_result(st.session_state, target_sid_str, success, msg, now_tw().strftime("%m-%d %H:%M:%S"))
             if success:
                 prog_bar.progress(100, text="✅ 百科更新成功！")
                 status.update(label="✅ 百科更新成功！", state="complete", expanded=False)
@@ -2202,9 +2214,13 @@ else:
     if st.sidebar.button("🎯 消耗額度生成百科", key=f"init_{target_sid_str}", use_container_width=True):
         with st.sidebar.status(f"🤖 正在為 {target_sid_str} 建立全新百科...", expanded=True) as status:
             prog_bar = st.progress(0, text="準備發動 AI 引擎...")
-            success, msg = auto_update_industry_db(
-                target_sid_str,
-                on_stage=lambda t, pct=50: prog_bar.progress(pct, text=t))
+            try:
+                success, msg = auto_update_industry_db(
+                    target_sid_str,
+                    on_stage=lambda t, pct=50: prog_bar.progress(pct, text=t))
+            except Exception as _enc_e:
+                success, msg = False, format_ai_error("百科生成", _enc_e)
+            record_encyclopedia_result(st.session_state, target_sid_str, success, msg, now_tw().strftime("%m-%d %H:%M:%S"))
             if success:
                 prog_bar.progress(100, text="✅ 全新百科建立完成！")
                 status.update(label="🎉 百科建檔成功！", state="complete", expanded=False)
