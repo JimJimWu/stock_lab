@@ -150,3 +150,72 @@ def rule_template_report(stock, price, diff_pct, ma20, bias20, rsi, vol_ratio,
             f"2. 依據：月線 {ma20}、乖離 {bias20}%、RSI {rsi}、量比 {vol_ratio}x、"
             f"量能流向 {flow_text}、毛利 {gm_text}\n"
             f"3. 紀律：支撐 {support}、盈虧比 1:{rr}、停損參考 {stop}（支撐下 3%）")
+
+
+# --- AI 呼叫逾時保護（2026-12-26 4958 百科生成卡 50 分鐘）---
+# 同步阻塞呼叫若外部服務不回傳，Streamlit 會一直 Running 且無錯誤可顯示。
+# 這裡用 thread 守門：逾時就放棄等待並拋 AITimeoutError，讓 UI 能回報
+# 「未寫入、可稍後再試」；429（額度）絕不重試洗額度，只重試 500/503
+# 這類暫時性伺服器錯誤，且總時限封頂。
+import concurrent.futures as _futures
+import time as _time
+
+AI_CALL_TIMEOUT = 120      # 單次 AI 呼叫最久等 120 秒
+AI_TOTAL_TIMEOUT = 180     # 含重試的總時限封頂
+AI_MAX_ATTEMPTS = 2
+
+
+class AITimeoutError(TimeoutError):
+    """AI 呼叫逾時未回傳（未寫入任何資料，可稍後再試）。"""
+
+
+def is_quota_error(err):
+    s = str(err).lower()
+    return "429" in s or "quota" in s or "resource_exhausted" in s
+
+
+def is_transient_error(err):
+    """可重試的暫時性伺服器錯誤（不含 429、不含逾時）。"""
+    s = str(err).lower()
+    if is_quota_error(err):
+        return False
+    return any(k in s for k in ("503", "500", "unavailable", "internal error"))
+
+
+def call_ai_with_timeout(call_fn, per_attempt_timeout=AI_CALL_TIMEOUT,
+                         total_timeout=AI_TOTAL_TIMEOUT,
+                         max_attempts=AI_MAX_ATTEMPTS, _sleep=_time.sleep):
+    """執行 call_fn(timeout_seconds)，逾時/重試規則如上。
+
+    call_fn 應把 timeout_seconds 傳給 SDK（如 request_options），
+    thread 守門是第二道防線：SDK 沒在時限內拋錯也強制放棄等待。
+    逾時不重試（原呼叫可能仍在消耗額度）；429 不重試；
+    500/503 最多重試到 max_attempts 次且不超過 total_timeout。
+    """
+    deadline = _time.monotonic() + total_timeout
+    attempt = 0
+    while True:
+        attempt += 1
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            raise AITimeoutError(
+                f"AI 呼叫總時限 {total_timeout:.0f} 秒已到，未寫入，可稍後再試")
+        timeout = min(per_attempt_timeout, remaining)
+        executor = _futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            future = executor.submit(call_fn, timeout)
+            return future.result(timeout=timeout)
+        except _futures.TimeoutError:
+            raise AITimeoutError(
+                f"AI 呼叫逾時（{timeout:.0f} 秒未回傳），未寫入，可稍後再試")
+        except Exception as e:
+            # SDK 自己的 deadline 先到（504）也歸類逾時，訊息一致
+            if "deadline" in str(e).lower() or "504" in str(e):
+                raise AITimeoutError("AI 呼叫逾時未回傳，未寫入，可稍後再試")
+            remaining = deadline - _time.monotonic()
+            if is_transient_error(e) and attempt < max_attempts and remaining > 0:
+                _sleep(min(2, remaining))
+                continue
+            raise
+        finally:
+            executor.shutdown(wait=False)

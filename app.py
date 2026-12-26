@@ -136,7 +136,7 @@ from backtest_core import (
 )
 from validation import walk_forward_validation
 from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
-from ai_cache import encyclopedia_fresh, encyclopedia_guard, parse_ai_json, report_fingerprint, rule_template_report, should_reuse
+from ai_cache import AITimeoutError, call_ai_with_timeout, encyclopedia_fresh, encyclopedia_guard, is_quota_error, parse_ai_json, report_fingerprint, rule_template_report, should_reuse
 from cloud_sync import (
     empty_state as _empty_sync_state,
     load_local_tombstones,
@@ -284,6 +284,9 @@ def get_google_sheet():
     scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
     creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
     client = gspread.authorize(creds)
+    # 讀寫逾時保護：Sheets 卡住時不要讓頁面無限 Running（2026-12-26 百科卡死）
+    if hasattr(client, "set_timeout"):
+        client.set_timeout(30)
     return client.open_by_url(st.secrets["SHEET_URL"]).sheet1
 
 _CLOUD_STATE_CACHE_KEY = "_cloud_state_cache"
@@ -520,6 +523,7 @@ def generate_ai_insights(company_name, summary):
     run_list = ['gemini-2.5-flash']
 
     last_err = ""
+    _ai_deadline = time.monotonic() + 180  # 跨模型共用總時限
     for model_name in run_list:
         try:
             model = genai.GenerativeModel(
@@ -527,7 +531,14 @@ def generate_ai_insights(company_name, summary):
                 # 百科多欄位 JSON 需足夠輸出空間，800 tokens 易截斷（2026-12-22 2308 失敗）
                 generation_config={"response_mime_type": "application/json", "max_output_tokens": 2048, "temperature": 0.2}
             )
-            response = model.generate_content(prompt)
+            _remaining = _ai_deadline - time.monotonic()
+            if _remaining <= 0:
+                raise AITimeoutError("AI 呼叫總時限 180 秒已到，未寫入，可稍後再試")
+            response = call_ai_with_timeout(
+                lambda t: model.generate_content(
+                    prompt, request_options={"timeout": t}),
+                per_attempt_timeout=min(120, _remaining),
+                total_timeout=_remaining)
             ai_dict = parse_ai_json(response.text)
             if ai_dict is None:
                 raise ValueError("AI 百科 JSON 解析失敗（內容截斷或格式錯誤），已取消寫入")
@@ -535,11 +546,16 @@ def generate_ai_insights(company_name, summary):
             return ai_dict
         except Exception as e:
             last_err = str(e)
-            if "429" in last_err or "quota" in last_err.lower():
-                continue
+            # 逾時/額度都不重試：逾時原呼叫可能仍耗額度，429 重試只會洗額度
+            if isinstance(e, AITimeoutError) or is_quota_error(e):
+                break
             if ("404" in last_err or "not found" in last_err.lower()) and len(run_list) == 1:
                 try:
-                    run_list += [m.name.replace("models/", "") for m in genai.list_models()
+                    _models = call_ai_with_timeout(
+                        lambda t: list(genai.list_models()),
+                        per_attempt_timeout=30,
+                        total_timeout=max(1, _ai_deadline - time.monotonic()))
+                    run_list += [m.name.replace("models/", "") for m in _models
                                  if 'generateContent' in m.supported_generation_methods][:2]
                     continue
                 except Exception:
@@ -697,8 +713,10 @@ INDUSTRY_DB = st.session_state['INDUSTRY_DB']
 # ==============================================================================
 # --- 🏢 百科生成模組 (具備 429 配額超標與異常中斷防禦機制) ---
 # ==============================================================================
-def auto_update_industry_db(sid):
+def auto_update_industry_db(sid, on_stage=None):
     sid = str(sid).strip()
+    if on_stage:
+        on_stage("📖 正在讀取雲端百科…", 20)
     _, db = load_cloud_master_data()
     # 省 token：今天已更新過的百科直接重用，不再呼叫 AI
     if encyclopedia_fresh(db.get(sid), today_tw().isoformat()):
@@ -708,6 +726,8 @@ def auto_update_industry_db(sid):
     company_name = current_dict.get(sid, f"台股代號 {sid}")
     
     prompt_context = "請提供以下台股公司的產業分析 (JSON格式: company_brief, overview, value_chain, competitors, drivers)。"
+    if on_stage:
+        on_stage("🤖 正在呼叫 AI 生成（最久約 3 分鐘，逾時停止等待）…", 50)
     ai_data = generate_ai_insights(company_name, prompt_context)
     
     if not ai_data or not isinstance(ai_data, dict):
@@ -726,6 +746,7 @@ def auto_update_industry_db(sid):
     )
 
     if not has_error_pattern and len(brief_text) > 10:
+        _old_entry = db.get(sid)
         db[sid] = {
             "name": company_name,
             "company_brief": ai_data.get("company_brief", ""),
@@ -737,8 +758,27 @@ def auto_update_industry_db(sid):
             "last_updated": today_tw().isoformat()
         }
         
-        # 雙向同步至 Google Sheets 與本地 JSON
-        sync_all_to_cloud(db, current_dict, updated_industry=[sid])
+        # 雙向同步至 Google Sheets 與本地 JSON；寫入結果必須確認，
+        # 失敗不假裝成功（2026-12-26 前忽略回傳值，成功後可能消失）
+        if on_stage:
+            on_stage("💾 正在寫入雲端…", 85)
+        if not sync_all_to_cloud(db, current_dict, updated_industry=[sid]):
+            # 還原本地條目：不讓本地備份冒充已建檔，否則重按會被
+            # 「今日已更新」擋下、永遠補不了同步（假成功死路）
+            try:
+                with open(INDUSTRY_DB_FILE, "r", encoding="utf-8") as f:
+                    _local = json.load(f)
+                if _old_entry is None:
+                    _local.pop(sid, None)
+                else:
+                    _local[sid] = _old_entry
+                with open(INDUSTRY_DB_FILE, "w", encoding="utf-8") as f:
+                    json.dump(_local, f, ensure_ascii=False, indent=4)
+            except Exception:
+                pass
+            invalidate_session_cached(st.session_state, _CLOUD_STATE_CACHE_KEY)
+            return False, (f"⚠️ {company_name} 已生成，但雲端寫入未確認成功，"
+                           "尚未建檔完成，請稍後再試（會重新生成）")
         st.session_state['INDUSTRY_DB'] = db
         return True, f"✅ {company_name} 更新並自動同步至雲端成功"
     
@@ -2144,11 +2184,10 @@ if stock_info:
             st.stop()
         with st.sidebar.status(f"🚀 正在重塑 {target_sid_str} 產業百科...", expanded=True) as status:
             prog_bar = st.progress(0, text="準備發動 AI 引擎...")
-            prog_bar.progress(30, text="🌐 正在連網搜尋最新產業動態...")
-            success, msg = auto_update_industry_db(target_sid_str)
+            success, msg = auto_update_industry_db(
+                target_sid_str,
+                on_stage=lambda t, pct=50: prog_bar.progress(pct, text=t))
             if success:
-                prog_bar.progress(80, text="💾 正在將新資料寫入 JSON 資料庫...")
-                time.sleep(0.5) 
                 prog_bar.progress(100, text="✅ 百科更新成功！")
                 status.update(label="✅ 百科更新成功！", state="complete", expanded=False)
                 st.rerun()
@@ -2163,11 +2202,10 @@ else:
     if st.sidebar.button("🎯 消耗額度生成百科", key=f"init_{target_sid_str}", use_container_width=True):
         with st.sidebar.status(f"🤖 正在為 {target_sid_str} 建立全新百科...", expanded=True) as status:
             prog_bar = st.progress(0, text="準備發動 AI 引擎...")
-            prog_bar.progress(30, text="🌐 AI 正在連網深度檢索...")
-            success, msg = auto_update_industry_db(target_sid_str)
+            success, msg = auto_update_industry_db(
+                target_sid_str,
+                on_stage=lambda t, pct=50: prog_bar.progress(pct, text=t))
             if success:
-                prog_bar.progress(80, text="💾 正在建檔寫入資料庫...")
-                time.sleep(0.5)
                 prog_bar.progress(100, text="✅ 全新百科建立完成！")
                 status.update(label="🎉 百科建檔成功！", state="complete", expanded=False)
                 st.rerun()
@@ -2185,7 +2223,7 @@ with st.sidebar.expander("系統後勤工具", expanded=False):
         st.toast("正在測試...")
     if st.button("📋 模型清單", use_container_width=True):
         try:
-            models = [m.name.replace("models/", "") for m in genai.list_models() if 'generateContent' in m.supported_generation_methods]
+            models = [m.name.replace("models/", "") for m in call_ai_with_timeout(lambda t: list(genai.list_models()), per_attempt_timeout=30, total_timeout=30) if 'generateContent' in m.supported_generation_methods]
             st.write("✅ 您的 API 金鑰確定開通支援的模型清單：")
             st.json(models)
         except Exception as ex:
@@ -3240,7 +3278,10 @@ if df is not None and not df.empty:
                     2. 【核心判斷依據】：（結合毛利保護傘、籌碼鎖碼與乖離率說明原因）
                     3. 【具體操作紀律】：（給出進場參考價、加碼條件與鐵血停損價）
                     """
-                    ai_resp = ai_model.generate_content(decision_prompt)
+                    ai_resp = call_ai_with_timeout(
+                        lambda t: ai_model.generate_content(
+                            decision_prompt, request_options={"timeout": t}),
+                        per_attempt_timeout=90, total_timeout=120)
                 
                     # 取得台灣時間戳記 (UTC+8)
                     tw_time = now_tw().strftime("%Y-%m-%d %H:%M:%S")
