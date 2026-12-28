@@ -134,7 +134,7 @@ from backtest_core import (
     classify_sample_source,
     summarize_win_rates,
 )
-from validation import walk_forward_validation
+from validation import performance_check, walk_forward_validation
 from finmind_data import build_search_links, fetch_institutional, fetch_month_revenue
 from ai_cache import AI_CALL_TIMEOUT, AI_TOTAL_TIMEOUT, AITimeoutError, call_ai_with_timeout, encyclopedia_fresh, encyclopedia_guard, encyclopedia_result_for, format_ai_error, is_quota_error, parse_ai_json, record_encyclopedia_result, report_fingerprint, rule_template_report, should_reuse
 from cloud_sync import (
@@ -1404,7 +1404,9 @@ def _render_walk_forward(samples_by_period):
         "其他段普通＝可能只是那段行情運氣好）；95% 信賴區間是勝率的合理範圍；"
         "p 值 < 0.05 才算顯著高於 50%（排除丟銅板運氣）。"
         "每訊號少於 30 筆標「樣本不足」，數字僅供參考、結論不可靠。"
-        "出貨陷阱之後跌才算判對，與上方勝率圖口徑一致。"
+        "出貨陷阱之後跌才算判對，平均報酬亦以判對方向計（陷阱跌為正）；整體含陷阱判對、"
+        "不受上方訊號篩選影響（只套日期區間），與下方績效體檢「整體買訊」"
+        "不含陷阱的口徑不同，樣本數對不起來是正常的。"
     )
     periods = [p for p, rows in samples_by_period.items() if rows]
     if not periods:
@@ -1428,7 +1430,7 @@ def _render_walk_forward(samples_by_period):
             "樣本數": s["n"],
             "勝率": _pct(s["win_rate"]),
             "平均報酬": ("—" if s["avg_return"] is None
-                         else f"{s['avg_return']:+.2f}%"),
+                         else f"{s['avg_return']:+.2f}%".replace("-0.00%", "+0.00%")),
             "勝率 95% 信賴區間": f"{_pct(s['ci_low'])} ~ {_pct(s['ci_high'])}",
             "p 值（>50%）": ("—" if s["p_value"] is None
                              else ("<0.001" if s["p_value"] < 0.001
@@ -1439,8 +1441,79 @@ def _render_walk_forward(samples_by_period):
             "判定": verdict,
         }
 
-    table = [_row("整體（即時樣本）", result["overall"])]
+    table = [_row("整體（含陷阱判對）", result["overall"])]
     table += [_row(sig, s) for sig, s in result["by_signal"].items()]
+    st.dataframe(pd.DataFrame(table), use_container_width=True, hide_index=True)
+
+def _render_performance_check(samples_by_period):
+    """輕量績效體檢：逐筆訊號統計（借 QuantStats 指標概念，不裝套件）。
+
+    只讀即時回測樣本顯示，不動評分/掃描/推播/回測定義。
+    """
+    st.markdown("### 🩺 績效體檢（逐筆訊號統計）")
+    st.caption(
+        "白話看：勝率要配賺賠比一起看——期望值（每筆平均報酬）為正、"
+        "Profit Factor（總獲利÷總虧損）大於 1，才算贏的比輸的多；"
+        "Payoff 是平均獲利÷平均虧損。少於 30 筆標「樣本不足」，數字僅供參考。"
+        "這是逐筆訊號統計，不是投資組合淨值：持有期重疊、未定義資金配置，"
+        "所以不顯示 Sharpe／CAGR／最大回撤（硬算會失真）。"
+        "出貨陷阱分開列、以判對方向計（之後跌＝正值），不混入整體買訊；"
+        "不受上方訊號篩選影響（只套日期區間）。標準差為樣本標準差。"
+    )
+    if not any(samples_by_period.values()):
+        st.info("📭 尚無即時回測樣本，績效體檢累積中。")
+        return
+    periods = ["T+1", "T+3", "T+5", "T+10", "T+20"]
+    if samples_by_period.get("T+5"):
+        default_idx = 2
+    else:
+        default_idx = next((i for i, p in enumerate(periods)
+                            if samples_by_period.get(p)), 2)
+    _cur = st.session_state.get("perf_period")
+    if _cur in periods and not samples_by_period.get(_cur):
+        st.session_state["perf_period"] = periods[default_idx]
+    period = st.selectbox("選擇體檢持有期", periods, index=default_idx,
+                          key="perf_period")
+    if not samples_by_period.get(period):
+        st.info(f"📭 {period} 尚無滿期即時樣本，換其他持有期或等樣本到期。")
+        return
+    result = performance_check(samples_by_period[period])
+
+    def _pct(x):
+        return "—" if x is None else f"{x * 100:.1f}%"
+
+    def _ret(x):
+        if x is None:
+            return "—"
+        return f"{x + 0.0:+.2f}%".replace("-0.00%", "+0.00%")
+
+    def _ratio(x):
+        if x is None:
+            return "—"
+        return "∞（無虧損）" if x == float("inf") else f"{x:.2f}"
+
+    def _row(name, s):
+        return {
+            "訊號": name,
+            "樣本數": s["n"],
+            "勝率": _pct(s["win_rate"]),
+            "平均報酬（期望值/筆）": _ret(s["expectancy"]),
+            "平均獲利": _ret(s["avg_win"]),
+            "平均虧損": _ret(s["avg_loss"]),
+            "Payoff": _ratio(s["payoff_ratio"]),
+            "Profit Factor": _ratio(s["profit_factor"]),
+            "最佳": _ret(s["best"]),
+            "最差": _ret(s["worst"]),
+            "中位數": _ret(s["median"]),
+            "標準差": ("—" if s["stdev"] is None else f"{s['stdev']:.2f}%"),
+            "判定": "✅ 樣本足夠" if s["sufficient"] else "⚠️ 樣本不足",
+        }
+
+    table = [_row("整體買訊（不含陷阱）", result["overall"])]
+    table += [_row(sig, s) for sig, s in result["by_signal"].items()
+              if "出貨陷阱" not in sig]
+    if result["trap"] is not None:
+        table.append(_row("💀【出貨陷阱】（判對方向）", result["trap"]))
     st.dataframe(pd.DataFrame(table), use_container_width=True, hide_index=True)
 
 
@@ -1661,6 +1734,7 @@ def render_backtest_dashboard():
             else:
                 st.warning("⚠️ 清理舊資料後，目前尚無符合條件的近期穩定回測數據。")
             _render_walk_forward({})
+            _render_performance_check({})
             return
 
         min_date = df['日期時間'].dt.date.min()
@@ -1685,15 +1759,37 @@ def render_backtest_dashboard():
             default_bullish = [s for s in available_signals if s != "💀【出貨陷阱】"] or available_signals
             selected_signals = st.multiselect("🎯 選擇欲分析的訊號型態", options=available_signals, default=default_bullish)
 
+        # Walk-forward／績效體檢用「只套日期、不套訊號篩選」的樣本：
+        # 訊號篩選預設排除出貨陷阱，若共用篩選後 df，陷阱列預設看不到。
+        df_all_signals = df
         if len(selected_dates) == 2:
             start_date, end_date = selected_dates
-            df = df[(df['日期時間'].dt.date >= start_date) & (df['日期時間'].dt.date <= end_date) & (df[signal_col].isin(selected_signals))]
+            df_all_signals = df[(df['日期時間'].dt.date >= start_date) & (df['日期時間'].dt.date <= end_date)]
         elif len(selected_dates) == 1:
             start_date = selected_dates[0]
-            df = df[(df['日期時間'].dt.date == start_date) & (df[signal_col].isin(selected_signals))]
+            df_all_signals = df[(df['日期時間'].dt.date == start_date)]
+        df = df_all_signals[df_all_signals[signal_col].isin(selected_signals)]
         
         if df.empty:
             st.warning("⚠️ 在目前的篩選條件下，沒有找到任何符合的回測數據。")
+            # 體檢/WF 不受訊號篩選影響：區間內只有陷阱時仍要看得到
+            _live_all = df_all_signals[df_all_signals["樣本來源"] == SOURCE_LIVE] \
+                if "樣本來源" in df_all_signals.columns else df_all_signals.iloc[0:0]
+            _samples = {}
+            for _col in [c for c in df_all_signals.columns if "報酬率(%)" in c]:
+                _rets = pd.to_numeric(
+                    _live_all[_col].astype(str).str.replace('%', ''), errors='coerce')
+                _samples[_col.split(" ")[0]] = [
+                    {"date": d, "signal": sg, "return_pct": r}
+                    for d, sg, r in zip(_live_all['日期時間'],
+                                        _live_all[signal_col], _rets)
+                    if pd.notna(r)
+                ]
+            with st.expander("勝率圖表／Walk-forward／績效體檢", expanded=False):
+                st.caption("🧾 只算即時樣本；口徑：T+1 開盤進場、T+N 第 N 交易日收盤，"
+                           f"已扣交易成本 {BACKTEST_COST_PCT}%。")
+                _render_walk_forward(_samples)
+                _render_performance_check(_samples)
             return
 
         reward_cols = [c for c in df.columns if "報酬率(%)" in c]
@@ -1722,7 +1818,7 @@ def render_backtest_dashboard():
 
         _t5 = df_plot["T+5 報酬率(%)"].dropna() if "T+5 報酬率(%)" in df_plot.columns else []
         _t5_wr = f"T+5 勝率 {(len(_t5[_t5 > 0]) / len(_t5) * 100):.1f}%（{len(_t5)} 筆）" if len(_t5) else "T+5 尚無滿期樣本"
-        with st.expander(f"勝率圖表／Walk-forward｜即時 {n_live} 筆・{_t5_wr}", expanded=False):
+        with st.expander(f"勝率圖表／Walk-forward／績效體檢｜即時 {n_live} 筆・{_t5_wr}", expanded=False):
             fig = go.Figure()
         
             signal_color_map = {
@@ -1803,17 +1899,19 @@ def render_backtest_dashboard():
                     st.dataframe(summary_back, use_container_width=True, hide_index=True)
 
             # Walk-forward 驗證：只用即時樣本（回推有選股偏差，不混算）
+            df_wf_live = df_all_signals[df_all_signals["樣本來源"] == SOURCE_LIVE]
             wf_samples = {}
             for col in ordered_cols:
                 period_name = col.split(" ")[0]
                 rets = pd.to_numeric(
-                    df_live[col].astype(str).str.replace('%', ''), errors='coerce')
+                    df_wf_live[col].astype(str).str.replace('%', ''), errors='coerce')
                 wf_samples[period_name] = [
                     {"date": d, "signal": s, "return_pct": r}
-                    for d, s, r in zip(df_live['日期時間'], df_live[signal_col], rets)
+                    for d, s, r in zip(df_wf_live['日期時間'], df_wf_live[signal_col], rets)
                     if pd.notna(r)
                 ]
             _render_walk_forward(wf_samples)
+            _render_performance_check(wf_samples)
 
             if dynamic_insights:
                 insight_summary = " ｜ ".join(dynamic_insights[:3])

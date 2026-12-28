@@ -116,7 +116,8 @@ def _summarize(rows, n_folds, min_samples):
     flags = [is_win(sig, ret) for _, sig, ret in rows]
     wins = sum(flags)
     win_rate = wins / n if n else None
-    avg_return = (sum(ret for _, _, ret in rows) / n) if n else None
+    # 判對方向平均（陷阱跌為正），與勝率及績效體檢口徑一致
+    avg_return = (sum(_direction_adjusted(sig, ret) for _, sig, ret in rows) / n) if n else None
     ci_low, ci_high = bootstrap_win_rate_ci(flags)
     p_value = binomial_pvalue_greater(wins, n)
     sufficient = n >= min_samples
@@ -137,7 +138,7 @@ def _summarize(rows, n_folds, min_samples):
                 "end_date": block[-1][0],
                 "n": len(block),
                 "win_rate": sum(b_flags) / len(block),
-                "avg_return": sum(r for _, _, r in block) / len(block),
+                "avg_return": sum(_direction_adjusted(sg, r) for _, sg, r in block) / len(block),
                 # expanding window：截至本段為止的累積（已知歷史逐段擴大）
                 "cumulative_n": cum_n,
                 "cumulative_win_rate": cum_wins / cum_n,
@@ -196,4 +197,83 @@ def walk_forward_validation(samples, n_folds=DEFAULT_FOLDS,
         "n_folds": n_folds,
         "overall": _summarize(rows, n_folds, min_samples),
         "by_signal": by_signal,
+    }
+
+
+def _direction_adjusted(signal, return_pct):
+    """判對方向報酬：買訊原樣；出貨陷阱取負（之後跌＝正值＝判對）。
+
+    這樣陷阱的平均/期望/賺賠比與買訊同方向可讀，但陷阱仍分開列，
+    不混入整體買訊統計（警示不是買進交易）。
+    """
+    return -return_pct if TRAP_KEYWORD in str(signal) else return_pct
+
+
+def _perf_summarize(rows, min_samples):
+    """單一群組逐筆統計。rows = [(date, signal, return_pct)]。"""
+    adj = [_direction_adjusted(sig, ret) for _, sig, ret in rows]
+    n = len(adj)
+    wins = [r for r in adj if r > 0]
+    losses = [r for r in adj if r < 0]
+    avg = sum(adj) / n if n else None
+    avg_win = sum(wins) / len(wins) if wins else None
+    avg_loss = sum(losses) / len(losses) if losses else None
+    if avg_win is not None and avg_loss is not None:
+        payoff = avg_win / abs(avg_loss)
+    elif avg_win is not None and n and not losses:
+        payoff = math.inf
+    else:
+        payoff = None
+    gross_win, gross_loss = sum(wins), sum(losses)
+    if gross_loss < 0:
+        profit_factor = gross_win / abs(gross_loss)
+    elif gross_win > 0:
+        profit_factor = math.inf
+    else:
+        profit_factor = None
+    sufficient = n >= min_samples
+    return {
+        "n": n,
+        "wins": len(wins),
+        "win_rate": len(wins) / n if n else None,
+        "avg_return": avg,
+        # 期望值 = 每筆平均判對方向報酬（= 勝率×平均獲利 + 敗率×平均虧損）
+        "expectancy": avg,
+        "avg_win": avg_win,
+        "avg_loss": avg_loss,
+        "payoff_ratio": payoff,
+        "profit_factor": profit_factor,
+        "best": max(adj) if adj else None,
+        "worst": min(adj) if adj else None,
+        "median": statistics.median(adj) if adj else None,
+        "stdev": statistics.stdev(adj) if n >= 2 else None,
+        "sufficient": sufficient,
+        "verdict": "樣本足夠" if sufficient else "樣本不足",
+    }
+
+
+def performance_check(samples, min_samples=MIN_SAMPLES):
+    """輕量績效體檢：逐筆訊號統計（QuantStats 概念、不用其套件）。
+
+    這是逐筆訊號統計，不是投資組合淨值：持有期重疊、未定義資金配置，
+    因此不算 Sharpe／CAGR／最大回撤（那需要每日組合報酬序列，硬算失真）。
+    出貨陷阱以判對方向報酬（跌為正）分開列，不混入整體；
+    overall 只含非陷阱買訊。少於 min_samples 標「樣本不足」。
+    """
+    rows = _normalize(samples)
+    buy_rows = [r for r in rows if TRAP_KEYWORD not in r[1]]
+    trap_rows = [r for r in rows if TRAP_KEYWORD in r[1]]
+    by_signal_rows = {}
+    for row in rows:
+        by_signal_rows.setdefault(row[1], []).append(row)
+    return {
+        "total_n": len(rows),
+        "min_samples": min_samples,
+        "overall": _perf_summarize(buy_rows, min_samples),
+        "trap": _perf_summarize(trap_rows, min_samples) if trap_rows else None,
+        "by_signal": {
+            sig: _perf_summarize(sig_rows, min_samples)
+            for sig, sig_rows in sorted(
+                by_signal_rows.items(), key=lambda kv: -len(kv[1]))
+        },
     }
