@@ -9,11 +9,13 @@ from tw_time import (
     TW_TZ,
     apply_ohlcv_row,
     autorefresh_interval_ms,
+    autorefresh_limit,
     is_market_holiday,
     cache_ttl_seconds,
     decide_kline_action,
     has_opened_today,
     intraday_has_today,
+    is_market_open,
     is_trading_hours,
     now_tw,
     overwrite_last_row_if_today,
@@ -188,67 +190,68 @@ class TestOverwriteGuard(unittest.TestCase):
 
 
 class TestAutorefreshInterval(unittest.TestCase):
-    """休市不重複刷新：盤中 5 分鐘，休市只排下個開盤醒來一次。"""
+    """盤中 5 分鐘刷新；盤後／假日／開關關閉完全不刷新（回傳 None）。"""
 
     def test_trading_hours_refreshes_every_5_min(self):
         self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 9, 0)), 300_000)
         self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 10, 0)), 300_000)
+        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 13, 30)), 300_000)
         self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 13, 35)), 300_000)
 
-    def test_holiday_wakes_next_trading_day_open(self):
-        # 2026-12-25 週五行憲紀念日休市 → 下個交易日 12-28 週一 09:00
-        holiday = datetime.date(2026, 12, 25)
+    def test_after_close_and_premarket_stop(self):
+        # 收盤邊界：13:35 含緩衝仍盤中，13:36 起完全停止
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(FRI, 13, 36)))
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(FRI, 16, 0)))
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(FRI, 8, 59)))
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(MON, 8, 0)))
+
+    def test_weekend_and_holiday_stop(self):
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(SAT, 10, 0)))
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(SUN, 10, 0)))
+        holiday = datetime.date(2026, 12, 25)  # 週五行憲紀念日休市
         self.assertTrue(is_market_holiday(holiday))
-        interval = autorefresh_interval_ms(tw_dt(holiday, 12, 23))
-        expected = int(
-            (tw_dt(datetime.date(2026, 12, 28), 9, 0) - tw_dt(holiday, 12, 23))
-            .total_seconds() * 1000
-        ) + 2000
-        self.assertEqual(interval, expected)
-        self.assertGreater(interval, 300_000)
-
-    def test_weekend_and_after_close_wake_monday(self):
-        monday_open = tw_dt(MON, 9, 0)
-        for moment in (tw_dt(FRI, 13, 36), tw_dt(SAT, 10, 0), tw_dt(SUN, 23, 0)):
-            expected = int((monday_open - moment).total_seconds() * 1000) + 2000
-            self.assertEqual(autorefresh_interval_ms(moment), expected)
-
-    def test_premarket_wakes_at_open_same_day(self):
-        moment = tw_dt(MON, 8, 0)
-        self.assertEqual(
-            autorefresh_interval_ms(moment), 3600 * 1000 + 2000
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(holiday, 10, 0)))
+        self.assertIsNone(autorefresh_interval_ms(tw_dt(holiday, 8, 0)))
+        # 2027 元旦、春節同樣停止
+        self.assertIsNone(
+            autorefresh_interval_ms(tw_dt(datetime.date(2027, 1, 1), 10, 0))
+        )
+        self.assertIsNone(
+            autorefresh_interval_ms(tw_dt(datetime.date(2027, 2, 4), 10, 0))
         )
 
-    def test_new_year_holiday_and_lunar_new_year(self):
-        # 2027-01-01 週五開國紀念日 → 01-04 週一開始交易
-        moment = tw_dt(datetime.date(2027, 1, 1), 10, 0)
-        expected = int(
-            (tw_dt(datetime.date(2027, 1, 4), 9, 0) - moment).total_seconds() * 1000
-        ) + 2000
-        self.assertEqual(autorefresh_interval_ms(moment), expected)
-        # 2027 春節 02-02～02-10 休市 → 02-11 週四開始交易
-        moment = tw_dt(datetime.date(2027, 2, 4), 10, 0)
-        expected = int(
-            (tw_dt(datetime.date(2027, 2, 11), 9, 0) - moment).total_seconds() * 1000
-        ) + 2000
-        self.assertEqual(autorefresh_interval_ms(moment), expected)
+    def test_limit_blocks_refresh_crossing_close(self):
+        # 13:30 下一次剛好 13:35 不跨界；13:31 起下一次跨過收盤要擋
+        self.assertIsNone(autorefresh_limit(tw_dt(FRI, 10, 0)))
+        self.assertIsNone(autorefresh_limit(tw_dt(FRI, 13, 30)))
+        self.assertEqual(autorefresh_limit(tw_dt(FRI, 13, 31)), 1)
+        self.assertEqual(autorefresh_limit(tw_dt(FRI, 13, 35)), 1)
+        # 盤後／關閉本來就不刷新，limit 不用擋
+        self.assertIsNone(autorefresh_limit(tw_dt(FRI, 14, 0)))
+        self.assertIsNone(autorefresh_limit(tw_dt(FRI, 13, 31), enabled=False))
 
-    def test_holiday_premarket_wakes_next_trading_day(self):
-        # 假日盤前不能醒在當日 09:00（當天根本沒開盤）
-        moment = tw_dt(datetime.date(2026, 12, 25), 8, 0)
-        expected = int(
-            (tw_dt(datetime.date(2026, 12, 28), 9, 0) - moment).total_seconds() * 1000
-        ) + 2000
-        self.assertEqual(autorefresh_interval_ms(moment), expected)
-
-    def test_longest_holiday_interval_capped(self):
-        # 2026 春節前最後交易日 02-11 收盤後 → 02-23 開盤，約 11.8 天，
-        # 必須封頂 7 天，避免超過瀏覽器 setInterval 上限 wrap 成閃爍迴圈
-        moment = tw_dt(datetime.date(2026, 2, 11), 13, 36)
-        self.assertEqual(
-            autorefresh_interval_ms(moment), 7 * 24 * 3600 * 1000
+    def test_disabled_switch_stops_even_during_trading(self):
+        self.assertIsNone(
+            autorefresh_interval_ms(tw_dt(FRI, 10, 0), enabled=False)
         )
-        self.assertLess(autorefresh_interval_ms(moment), 2**31 - 1)
+        self.assertEqual(
+            autorefresh_interval_ms(tw_dt(FRI, 10, 0), enabled=True), 300_000
+        )
+
+    def test_timezone_boundary_utc_input(self):
+        # UTC 01:00 = 台灣 09:00 開盤；UTC 05:36 = 台灣 13:36 已收盤
+        utc_open = datetime.datetime(2026, 12, 18, 1, 0, tzinfo=datetime.timezone.utc)
+        self.assertEqual(autorefresh_interval_ms(utc_open), 300_000)
+        utc_close = datetime.datetime(2026, 12, 18, 5, 36, tzinfo=datetime.timezone.utc)
+        self.assertIsNone(autorefresh_interval_ms(utc_close))
+
+    def test_is_market_open_excludes_holiday(self):
+        self.assertTrue(is_market_open(tw_dt(FRI, 10, 0)))
+        self.assertFalse(is_market_open(tw_dt(FRI, 14, 0)))
+        # is_trading_hours 不看假日表，is_market_open 要看
+        holiday = datetime.date(2026, 12, 25)
+        self.assertTrue(is_trading_hours(tw_dt(holiday, 10, 0)))
+        self.assertFalse(is_market_open(tw_dt(holiday, 10, 0)))
 
     def test_unknown_year_fails_open(self):
         # 假日表未涵蓋的年度（如 2028）平日盤中照常刷新，不誤停交易日

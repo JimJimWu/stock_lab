@@ -98,35 +98,40 @@ def _is_trading_day(day):
     return day.weekday() < 5 and not is_market_holiday(day)
 
 
-def autorefresh_interval_ms(now=None, interval_ms=300_000):
-    """儀表板自動刷新間隔（毫秒）。
-
-    盤中（平日非假日 09:00–13:35）回傳 interval_ms（預設 5 分鐘）。
-    休市（盤前／盤後／週末／假日）不重複刷新：回傳「距離下一個交易日
-    09:00 還剩多少毫秒（+2 秒緩衝）」，讓開著的頁面只在下次開盤醒來
-    一次，之後自動回到盤中節奏，不必手動重新整理。
-    """
+def is_market_open(now=None):
+    """自動刷新用的盤中判定：平日非 TWSE 假日 09:00–13:35（台灣時間）。"""
     t = _as_tw(now)
-    if _is_trading_day(t.date()) and MARKET_OPEN <= t.time() <= MARKET_CLOSE:
-        return interval_ms
-    day = t.date()
-    for offset in range(0, 31):
-        candidate_day = day + datetime.timedelta(days=offset)
-        if not _is_trading_day(candidate_day):
-            continue
-        candidate = datetime.datetime.combine(
-            candidate_day, MARKET_OPEN, tzinfo=TW_TZ
-        )
-        if candidate > t:
-            # 上限 7 天：避免假日表誤植超長休市時 interval 超過瀏覽器
-            # setInterval 的 2^31-1 ms 上限而 wrap 成立即觸發的閃爍迴圈；
-            # 長假中途醒來一次會重算剩餘時間，不影響休市不閃爍。
-            return min(
-                int((candidate - t).total_seconds() * 1000) + 2000,
-                7 * 24 * 3600 * 1000,
-            )
-    # 30 天內找不到交易日（假日表異常時的保底）：退回一般間隔
-    return interval_ms
+    return _is_trading_day(t.date()) and MARKET_OPEN <= t.time() <= MARKET_CLOSE
+
+
+def autorefresh_interval_ms(now=None, interval_ms=300_000, enabled=True):
+    """儀表板自動刷新間隔（毫秒）；回傳 None 代表完全不刷新。
+
+    開關開啟且盤中（平日非假日 09:00–13:35）才回傳 interval_ms
+    （預設 5 分鐘）。盤前／盤後／週末／假日或開關關閉一律回傳 None，
+    app.py 不呼叫 st_autorefresh，不掛任何計時器：盤後開著的頁面不會
+    自己重跑打斷閱讀，隔日開盤也不會自動醒來，需手動重新整理或
+    重新開啟頁面（之後盤中自動恢復 5 分鐘節奏）。
+    """
+    if not enabled:
+        return None
+    return interval_ms if is_market_open(now) else None
+
+
+def autorefresh_limit(now=None, interval_ms=300_000, enabled=True):
+    """st_autorefresh 的 limit 參數：避免收盤後還多跳一次。
+
+    盤中但下一次刷新會跨過 13:35 收盤時回傳 1：前端計數器下一次
+    觸發時已 >= 1，不會送出 rerun，頁面在收盤後保持靜止。
+    其餘情況（不刷新或下一次仍在盤中）回傳 None（不限次數）。
+    """
+    if autorefresh_interval_ms(now, interval_ms, enabled) is None:
+        return None
+    t = _as_tw(now)
+    close_dt = datetime.datetime.combine(t.date(), MARKET_CLOSE, tzinfo=TW_TZ)
+    if t + datetime.timedelta(milliseconds=interval_ms) > close_dt:
+        return 1
+    return None
 
 
 def intraday_has_today(intraday_index, today=None):

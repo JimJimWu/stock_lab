@@ -40,14 +40,15 @@ st.markdown("""<style>
 </style>""", unsafe_allow_html=True)
 
 # 背景自動刷新改在 tw_time 匯入後設定（見下方全域時間判定處）：
-# 盤中每 5 分鐘刷新，休市不重複刷新、只在下個開盤醒來一次。
+# 盤中每 5 分鐘刷新，盤後完全停止；側欄開關可關閉（見下方全域時間判定處）。
 
 # 安全讀取邏輯：優先讀取 Secrets，若無則報錯
 GEMINI_API_KEY = st.secrets.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
 
 if not GEMINI_API_KEY:
     st.error("❌ 偵測不到 API 金鑰！請至 Streamlit Cloud Secrets 設定 'GEMINI_API_KEY'")
-    # 錯誤狀態保留 5 分鐘自動重試（Secrets 補好後不用手動重新整理）
+    # 錯誤狀態保留 5 分鐘自動重試（Secrets 補好後不用手動重新整理；
+    # 此頁尚未渲染側欄開關，不受開關控制）
     st_autorefresh(interval=300000, key="f5_refresh_error_retry")
     st.stop()
 else:
@@ -100,6 +101,8 @@ del _local_module
 from tw_time import (
     apply_ohlcv_row,
     autorefresh_interval_ms,
+    autorefresh_limit,
+    is_market_open,
     cache_ttl_seconds,
     decide_kline_action,
     has_opened_today,
@@ -208,10 +211,28 @@ is_weekday = now.weekday() < 5
 is_trading_hours = _is_trading_hours_tw(now)
 
 # --- 背景自動刷新 ---
-# 盤中每 5 分鐘觸發 rerun 抓最新數據（不觸發 AI）；休市（盤前／盤後／
-# 週末／TWSE 假日）不重複刷新避免畫面閃爍，只排一次在下個交易日
-# 09:00 醒來，之後自動回到盤中節奏。
-count = st_autorefresh(interval=autorefresh_interval_ms(now), key="f5_refresh")
+# 盤中每 5 分鐘觸發 rerun 抓最新數據（不觸發 AI）。盤前／盤後／週末／
+# 假日完全不呼叫 st_autorefresh、不掛計時器，開著的頁面不會自己重跑
+# 打斷閱讀；隔日開盤需手動重新整理或重開頁面才恢復盤中節奏。
+# 側欄開關（下方渲染，狀態存 session_state）關閉時同樣完全不刷新；
+# 這裡先讀 session_state，開關切換觸發 rerun 後即生效。
+if "auto_refresh_enabled" not in st.session_state:
+    st.session_state["auto_refresh_enabled"] = True
+_refresh_interval = autorefresh_interval_ms(
+    now, enabled=st.session_state["auto_refresh_enabled"]
+)
+count = (
+    st_autorefresh(
+        interval=_refresh_interval,
+        # 下一次刷新若跨過收盤，用 limit 擋下，收盤後不多跳一次
+        limit=autorefresh_limit(
+            now, enabled=st.session_state["auto_refresh_enabled"]
+        ),
+        key="f5_refresh",
+    )
+    if _refresh_interval is not None
+    else 0
+)
 
 DEFAULT_STOCKS = {
     # === 半導體與先進封測 (核心戰略區) ===
@@ -2040,6 +2061,21 @@ with st.sidebar:
     app_mode = st.session_state['app_mode']
     st.sidebar.divider()
 
+    # 自動刷新開關：狀態存 session_state，頁面頂部依此決定是否掛計時器。
+    st.sidebar.toggle(
+        "自動刷新（盤中每 5 分鐘）",
+        key="auto_refresh_enabled",
+        help="開啟：盤中每 5 分鐘自動更新，盤後自動停止。"
+             "關閉：完全不自動更新，看一半不會被打斷，要新資料請手動重新整理。",
+    )
+    if not st.session_state["auto_refresh_enabled"]:
+        st.sidebar.caption("自動刷新：已關閉，不會自己更新。")
+    elif is_market_open(now):
+        st.sidebar.caption("自動刷新：開啟中，目前盤中，每 5 分鐘更新一次。")
+    else:
+        st.sidebar.caption("自動刷新：開啟中，目前盤後／休市，已停止更新；下個交易日開盤後請手動重新整理一次。")
+    st.sidebar.divider()
+
     status, drop_pct, close_idx = get_market_weather()
     _macro_title = {
         "DANGER": f"大盤環境｜🔴 極端警戒 {close_idx:,.0f} 點 {drop_pct:.2f}%",
@@ -2980,11 +3016,12 @@ if df is not None and not df.empty:
         # 型態反轉偵測卡片（葛蘭碧卡片下方，純顯示輔助、非買賣訊號）
         st.markdown("#### 📐 型態反轉偵測（M頂／W底／圓弧頂／圓弧底，僅供參考）")
         st.caption(
-            "白話看：M頂＝漲高後兩次衝不過同一個高點，跌破頸線是偏空警示；"
-            "W底＝跌深後兩次跌不破同一個低點，帶量站上頸線是偏多機會；"
-            "圓弧頂＝高檔慢慢彎成倒碗、買方力道漸弱，跌破頸線偏空；"
-            "圓弧底＝低檔慢慢彎成碗、賣壓漸退，帶量站上頸線偏多。\n"
-            "頸線是關鍵分界，目標價只是等距測幅、僅供參考；未突破／跌破頸線前，都只是觀察，不是買賣訊號。"
+            "白話看方向：W底＝偏漲（跌深後兩次跌不破同一個低點，等帶量站上頸線）；"
+            "圓弧底＝偏漲（低檔慢慢彎成碗、賣壓漸退，等帶量站上頸線）；"
+            "M頂＝偏跌（漲高後兩次衝不過同一個高點，怕跌破頸線）；"
+            "圓弧頂＝偏跌（高檔慢慢彎成倒碗、買方力道漸弱，怕跌破頸線）。\n"
+            "偏漲≠一定漲、偏跌≠一定跌；未突破／跌破頸線前不進場，都只是觀察，不是買賣訊號。"
+            "頸線是關鍵分界，目標價只是等距測幅、僅供參考。"
         )
         if not pattern_hits:
             st.caption("目前未偵測到成形中之反轉型態（M頂／W底看近 60 日、圓弧頂／圓弧底看近 120 日）。")
@@ -2997,6 +3034,7 @@ if df is not None and not df.empty:
                 <div style="background-color: #1e293b; border-left: 5px solid {dp['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
                     <span style="color: {dp['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{dp['badge']}</span>
                     <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                        • <b>白話方向</b>：{dp.get('direction', '方向未定')}<br>
                         • <b>{dp_label}</b>：{dp['p1']} 元 ／ {dp['p2']} 元<br>
                         • <b>頸線位置</b>：{dp['neckline']} 元 ｜ <b>等距目標價</b>：{dp['target']} 元<br>
                         • <b>量能確認</b>：{dp['vol_note']}<br>
@@ -3010,9 +3048,11 @@ if df is not None and not df.empty:
         # 整理型態候選卡片（試做純顯示，不加分、不推播、非買賣訊號）
         st.markdown("#### 📦 整理型態候選（箱形／上升・下降三角形，試做僅供參考）")
         st.caption(
-            "白話看：箱形＝股價在固定上下緣之間來回；上升三角形＝上緣不動、低點墊高；"
-            "下降三角形＝下緣不動、高點降低。這裡只標「候選」，未經回測驗證，"
-            "不加分、不推播；等收盤有效突破／跌破邊界並站穩，才有方向。"
+            "白話看方向：上升三角形＝偏漲（上緣不動、低點一直墊高，等突破上緣）；"
+            "下降三角形＝偏跌（下緣不動、高點一直降低，怕跌破下緣）；"
+            "箱形＝方向未定（在固定上下緣之間來回，突破上緣偏漲、跌破下緣偏跌）。\n"
+            "偏漲≠一定漲、偏跌≠一定跌；未突破／跌破邊界前不進場。這裡只標「候選」，"
+            "未經回測驗證，不加分、不推播；等收盤有效突破／跌破邊界並站穩，才有方向。"
         )
         if not consolidation_hits:
             st.caption("目前未偵測到整理型態候選（看近 25~70 日，每側邊界至少碰 3 次才標）。")
@@ -3022,6 +3062,7 @@ if df is not None and not df.empty:
                 <div style="background-color: #1e293b; border-left: 5px solid {_ch['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
                     <span style="color: {_ch['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{_ch['badge']}</span>
                     <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                        • <b>白話方向</b>：{_ch.get('direction', '方向未定')}<br>
                         • <b>上緣／下緣</b>：{_ch['upper']} 元（碰 {_ch['upper_touches']} 次）／ {_ch['lower']} 元（碰 {_ch['lower_touches']} 次）<br>
                         • <b>量能註記</b>：{_ch['vol_note']}<br>
                         • <b>型態解讀</b>：{_ch['detail']}<br>
