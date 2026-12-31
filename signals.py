@@ -859,7 +859,7 @@ def _linreg(points):
     return slope, (sy - slope * sx) / n
 
 
-def _fit_boundary(points, side, tol):
+def _fit_boundary(points, tol):
     """穩健擬合邊界線，回傳 (slope, intercept, touches, rms) 或 None。
 
     先以 pivot 配對做 RANSAC 選內點（配對只用來找內點集合），
@@ -884,7 +884,7 @@ def _fit_boundary(points, side, tol):
             rms = (sum((p[1] - (slope * p[0] + intercept)) ** 2 for p in inliers)
                    / len(inliers)) ** 0.5
             span = inliers[-1][0] - inliers[0][0]
-            score = (len(inliers), span, -rms)
+            score = (len(inliers), -rms, span)  # rms 優先於跨度，避免斜線搶走真邊界
             if best is None or score > best[0]:
                 best = (score, inliers)
     if best is None:
@@ -940,8 +940,8 @@ def detect_consolidation_patterns(df_kline):
         start = n - length
         peaks = [(start + i, v) for i, v in _dp_pivots(highs[start:], "peak")]
         troughs = [(start + i, v) for i, v in _dp_pivots(lows[start:], "trough")]
-        up = _fit_boundary(peaks, "upper", tol)
-        lo = _fit_boundary(troughs, "lower", tol)
+        up = _fit_boundary(peaks, tol)
+        lo = _fit_boundary(troughs, tol)
         if not up or not lo:
             continue
         u_slope, u_int, u_touch, u_rms = up

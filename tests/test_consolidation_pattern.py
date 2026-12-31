@@ -85,6 +85,16 @@ class TestConsolidation(unittest.TestCase):
         assert hits[0]["status"] == "CANDIDATE_BREAKDOWN"
         assert "候選" in hits[0]["badge"] and "待確認" in hits[0]["badge"]
 
+    def test_box_breakdown_with_lower_highs(self):
+        # 跌破前出現較低高點 108/105（常見形狀），不應搶走上緣邊界而漏標
+        closes = interp([(0, 105), (6, 110), (12, 100), (18, 110), (24, 100),
+                         (30, 110), (36, 100), (40, 108), (43, 102), (46, 105),
+                         (50, 97)])
+        hits = detect_consolidation_patterns(make_df(closes))
+        assert hits and hits[0]["type"] == "BOX", hits
+        assert hits[0]["status"] == "CANDIDATE_BREAKDOWN"
+        assert abs(hits[0]["upper"] - 110.22) < 1.0
+
     def test_too_wide_range_not_labeled(self):
         # 上下緣 130/100 高度約 26%，屬大波動不標整理候選
         closes = interp([(0, 115), (6, 130), (12, 100), (18, 130), (24, 100),
