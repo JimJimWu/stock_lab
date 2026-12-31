@@ -41,3 +41,15 @@ def test_manual_no_stale_labels():
     assert "歷史數據追蹤天數" not in MANUAL
     assert "超過 7 天會提醒過期" not in MANUAL
     assert "20 天" in MANUAL  # 百科更新提醒口徑與 app 一致
+
+
+def test_manual_radar_temp_cannot_convert_yet():
+    # app 目前雷達臨時期間按加入會被擋；說明必須寫實際行為，不能教走不通的流程
+    for text in (MANUAL, SIMPLE):
+        assert "不能直接轉正式自選" in text
+    assert "只算自選" in MANUAL  # 「共 X 檔」只算自選
+    for label in ("搜尋全市場｜加入自選", "➕ 加入每日戰情室",
+                  "管理自選股｜移除目前標的", "選擇每日觀察標的"):
+        assert label in SIMPLE, f"簡易版未提及介面標籤：{label}"
+    for stale in ("搜尋全市場並擴建雷達", "歷史數據追蹤天數"):
+        assert stale not in SIMPLE
