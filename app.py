@@ -406,6 +406,15 @@ def load_cloud_master_data():
 
     return state["watchlist"], merged_db
 
+def count_watchlist_and_radar(stocks):
+    """分開計數自選與雷達精英臨時檔（純顯示）。
+
+    load_stock_dict 會把不在自選的雷達精英併入同一清單並標「(⚡雷達)」，
+    顯示檔數時不能把臨時檔算成自選；清單本身與掃描範圍不變。
+    """
+    radar = sum(1 for name in stocks.values() if "(⚡雷達)" in str(name))
+    return len(stocks) - radar, radar
+
 def load_industry_db():
     _, merged_db = load_cloud_master_data()
     return merged_db
@@ -415,7 +424,9 @@ def migrate_local_to_cloud():
     _, merged_db = load_cloud_master_data()
     current_wl = st.session_state['STOCK_DICT'] if 'STOCK_DICT' in st.session_state else load_stock_dict()
     if sync_all_to_cloud(merged_db, current_wl):
-        st.success(f"✅ 雙向智慧同步完成！雲端已永久保存 {len(current_wl)} 檔自選股與 {len(merged_db)} 筆 AI 百科！")
+        _wl_count, _radar_count = count_watchlist_and_radar(current_wl)
+        _radar_note = f"（雷達臨時 {_radar_count} 檔不計入自選）" if _radar_count else ""
+        st.success(f"✅ 雙向智慧同步完成！雲端已永久保存 {_wl_count} 檔自選股{_radar_note}與 {len(merged_db)} 筆 AI 百科！")
     else:
         st.error("❌ 雲端同步失敗，請檢查 Secrets 設定。")
 
@@ -2058,7 +2069,9 @@ if app_mode == "📊 策略回測中心":
 with st.sidebar:
     # 1. 🎯 每日戰情室 (聚焦核心標的)
     current_stocks = load_stock_dict()
-    st.markdown(f"### 每日戰情室｜自選 {len(current_stocks)} 檔")
+    _wl_count, _radar_count = count_watchlist_and_radar(current_stocks)
+    _radar_note = f"｜雷達臨時 {_radar_count} 檔" if _radar_count else ""
+    st.markdown(f"### 每日戰情室｜自選 {_wl_count} 檔{_radar_note}")
     options_list = list(current_stocks.keys())
 
     try:
@@ -2078,7 +2091,7 @@ with st.sidebar:
 
     # 自選清單可掃視表格（純顯示）：價格/漲跌/訊號只用金星掃描已抓的
     # 快取結果，不在開頁時逐檔抓價拖慢或洗額度；未掃描時顯示「—」。
-    with st.expander(f"自選清單｜共 {len(current_stocks)} 檔", expanded=False):
+    with st.expander(f"自選清單｜共 {_wl_count} 檔{_radar_note}", expanded=False):
         _wl_query = st.text_input("搜尋自選股（代號或名稱）", key="watchlist_filter",
                                   placeholder="例：2330 或 台積電")
         _scan_rows = {r["sid"]: r for r in st.session_state.get("watchlist_scan_rows", [])}
@@ -2098,7 +2111,7 @@ with st.sidebar:
                 "日漲跌": f"{_chg:+.2f}%" if isinstance(_chg, (int, float)) else "—",
                 "訊號": _tag,
             })
-        st.caption(f"顯示 {len(_wl_rows)}／{len(current_stocks)} 檔"
+        st.caption(f"顯示 {len(_wl_rows)}／{len(current_stocks)} 檔（自選 {_wl_count}＋雷達臨時 {_radar_count}）"
                    + (f"（價格為 {st.session_state.get('watchlist_scan_at', '')} 掃描結果）"
                       if _scan_rows else "（按下方掃描後補價格與訊號）"))
         st.dataframe(pd.DataFrame(_wl_rows), use_container_width=True, hide_index=True, height=320)
