@@ -2688,7 +2688,7 @@ if df is not None and not df.empty:
             )
 
         for _ch in consolidation_hits:
-            for _bound, _bname in ((_ch["upper"], "候選上緣"), (_ch["lower"], "候選下緣")):
+            for _bound, _bname in ((_ch["upper"], "今日候選上緣"), (_ch["lower"], "今日候選下緣")):
                 fig.add_hline(
                     y=_bound, line_dash="dash", line_color="#A78BFA", line_width=1.4,
                     annotation_text=f" 📦 {_bname} {_bound} ",

@@ -836,7 +836,7 @@ def detect_rounded_patterns(df_kline, lookback=120, min_depth_pct=0.06,
 # 參數口徑（第一期試做，未經回測驗證）：
 # - 多視窗 25~70 日（每 5 日一檔），取最佳 1 個候選，避免同股多標籤閃爍。
 # - 邊界用 pivot（前後各 2 根）多點最小平方擬合，不用兩點連線；
-#   迭代剔除遠離邊界的內部轉折（>1.5 倍容忍度）與異常尖峰（>2 倍）。
+#   RANSAC 選內點排除內部轉折/異常尖峰，再多點擬合（配對只找內點）。
 # - 觸碰容忍度 tol = max(0.5*ATR14, 現價 0.8%)；每側觸碰 >= 3 次、
 #   觸碰跨度 >= 12 日、型態跨度 >= 20 日、最後觸碰在近 16 日內。
 # - 水平邊：|斜率| <= 0.06%/日；斜邊：上升 >= 0.08%/日、下降 <= -0.08%/日
@@ -860,22 +860,43 @@ def _linreg(points):
 
 
 def _fit_boundary(points, side, tol):
-    """迭代擬合邊界線，回傳 (slope, intercept, touches, rms) 或 None。"""
+    """穩健擬合邊界線，回傳 (slope, intercept, touches, rms) 或 None。
+
+    先以 pivot 配對做 RANSAC 選內點（配對只用來找內點集合），
+    再對內點做多點最小平方擬合，不用兩點連線當邊界。
+    這樣型態內部的局部轉折（例如跌破前的低高點）不會拉偏邊界，
+    避免候選突破標得到、候選跌破卻系統性漏標。
+    """
     pts = list(points)
-    for _ in range(3):
-        if len(pts) < 3:
-            return None
-        slope, intercept = _linreg(pts)
-        if side == "upper":
-            kept = [p for p in pts if -1.5 * tol <= p[1] - (slope * p[0] + intercept) <= 2 * tol]
-        else:
-            kept = [p for p in pts if -2 * tol <= p[1] - (slope * p[0] + intercept) <= 1.5 * tol]
-        if len(kept) == len(pts):
-            break
-        pts = kept
     if len(pts) < 3:
         return None
-    slope, intercept = _linreg(pts)
+    best = None
+    for a in range(len(pts)):
+        for b in range(a + 1, len(pts)):
+            (x1, y1), (x2, y2) = pts[a], pts[b]
+            if x2 - x1 < 10:
+                continue
+            slope = (y2 - y1) / (x2 - x1)
+            intercept = y1 - slope * x1
+            inliers = [p for p in pts if abs(p[1] - (slope * p[0] + intercept)) <= tol]
+            if len(inliers) < 3:
+                continue
+            rms = (sum((p[1] - (slope * p[0] + intercept)) ** 2 for p in inliers)
+                   / len(inliers)) ** 0.5
+            span = inliers[-1][0] - inliers[0][0]
+            score = (len(inliers), span, -rms)
+            if best is None or score > best[0]:
+                best = (score, inliers)
+    if best is None:
+        return None
+    inliers = best[1]
+    for _ in range(2):  # 多點擬合後重算內點，再擬合一次收斂
+        slope, intercept = _linreg(inliers)
+        refined = [p for p in pts if abs(p[1] - (slope * p[0] + intercept)) <= tol]
+        if len(refined) < 3 or refined == inliers:
+            break
+        inliers = refined
+    slope, intercept = _linreg(inliers)
     touches = [p for p in pts if abs(p[1] - (slope * p[0] + intercept)) <= tol]
     if len(touches) < 3:
         return None
@@ -999,7 +1020,7 @@ def detect_consolidation_patterns(df_kline):
                          f"今日量比 {vol_ratio}x（量能只作註記，不加分）"),
             "detail": (f"上緣約 {round(upper_end, 2)} 元（碰 {len(u_touch)} 次）、"
                        f"下緣約 {round(lower_end, 2)} 元（碰 {len(l_touch)} 次），"
-                       f"近 {int(x1 - min(u_touch[0][0], l_touch[0][0]) + 1)} 日在區間內整理"
+                       f"近 {int(x1 - min(u_touch[0][0], l_touch[0][0]) + 1)} 日邊界成形"
                        f"（高度約 {round(height_pct, 1)}%）。"
                        + ("收盤已站上上緣，只是候選突破，要等站穩與量能確認，留意假突破。"
                           if status == "CANDIDATE_BREAKOUT" else
