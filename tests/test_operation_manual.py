@@ -2,6 +2,7 @@
 
 介面改名或計數顯示改版時，這裡會先紅，提醒同步更新說明。
 """
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,3 +54,21 @@ def test_manual_radar_temp_cannot_convert_yet():
         assert label in SIMPLE, f"簡易版未提及介面標籤：{label}"
     for stale in ("搜尋全市場並擴建雷達", "歷史數據追蹤天數"):
         assert stale not in SIMPLE
+
+
+class TestOperationManual(unittest.TestCase):
+    def test_radar_counts(self):
+        test_manual_explains_radar_temp_counts()
+
+    def test_labels_match(self):
+        test_manual_labels_match_sidebar()
+
+    def test_no_stale(self):
+        test_manual_no_stale_labels()
+
+    def test_cannot_convert_yet(self):
+        test_manual_radar_temp_cannot_convert_yet()
+
+
+if __name__ == "__main__":
+    unittest.main()
