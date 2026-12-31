@@ -432,6 +432,19 @@ def _recent_breakout_volume(closes, vols, neckline, after_idx=0, days=30):
 
 
 # ==============================================================================
+# 型態白話方向（純顯示）：偏漲/偏跌只是傾向，偏漲≠一定漲、偏跌≠一定跌，
+# 未突破/跌破關鍵邊界前不進場。旗形/楔形/對稱三角形尚未實作，不在此表。
+PATTERN_PLAIN_DIRECTION = {
+    "W_BOTTOM": "偏漲（跌深打底，等帶量站上頸線才算確認）",
+    "M_TOP": "偏跌（漲高做頭，怕跌破頸線）",
+    "ROUNDED_BOTTOM": "偏漲（低檔慢慢打底，等帶量站上頸線才算確認）",
+    "ROUNDED_TOP": "偏跌（高檔慢慢做頭，怕跌破頸線）",
+    "BOX": "方向未定（突破上緣偏漲、跌破下緣偏跌）",
+    "ASC_TRIANGLE": "偏漲（低點一直墊高，等突破上緣）",
+    "DESC_TRIANGLE": "偏跌（高點一直降低，怕跌破下緣）",
+}
+
+
 # 📐 型態反轉偵測：雙重頂 (M頂) / 雙重底 (W底)（純顯示輔助，非買賣訊號）
 # ==============================================================================
 def _dp_pivots(values, kind):
@@ -531,6 +544,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035, min_trend_pct
                         f"目前量比 {vol_ratio}x（待帶量突破 {neck_r} 元確認）")
         results.append({
             "type": "W_BOTTOM", "status": status, "badge": badge, "color": color,
+            "direction": PATTERN_PLAIN_DIRECTION["W_BOTTOM"],
             "neckline": neck_r, "target": target,
             "p1": round(v1, 2), "p2": round(v2, 2), "vol_ratio": vol_ratio,
             "vol_note": f"{vol_note}；{shrink_note}",
@@ -582,6 +596,7 @@ def detect_double_patterns(df_kline, lookback=60, tolerance=0.035, min_trend_pct
             vol_note = f"目前量比 {vol_ratio}x（緊盯 {neck_r} 元支撐防守）"
         results.append({
             "type": "M_TOP", "status": status, "badge": badge, "color": color,
+            "direction": PATTERN_PLAIN_DIRECTION["M_TOP"],
             "neckline": neck_r, "target": target,
             "p1": round(v1, 2), "p2": round(v2, 2), "vol_ratio": vol_ratio,
             "vol_note": f"{vol_note}；{shrink_note}",
@@ -820,6 +835,7 @@ def detect_rounded_patterns(df_kline, lookback=120, min_depth_pct=0.06,
             rtype = "ROUNDED_TOP"
         results.append({
             "type": rtype, "status": status, "badge": badge, "color": color,
+            "direction": PATTERN_PLAIN_DIRECTION[rtype],
             "neckline": neck_r, "target": target,
             "p1": neck_r, "p2": arc_price, "vol_ratio": vol_ratio,
             "vol_note": vol_note, "detail": detail,
@@ -1007,6 +1023,7 @@ def detect_consolidation_patterns(df_kline):
             - (u_rms + l_rms) / tol * 5
         cand = {
             "type": ptype, "status": status,
+            "direction": PATTERN_PLAIN_DIRECTION[ptype],
             "badge": f"📦 {label}候選（{status_label}）",
             "color": "#A78BFA",
             "upper": round(upper_end, 2), "lower": round(lower_end, 2),

@@ -188,9 +188,9 @@ class TestOverwriteGuard(unittest.TestCase):
 
 
 class TestAutorefreshInterval(unittest.TestCase):
-    """休市不重複刷新：盤中 5 分鐘，休市只排下個開盤醒來一次。"""
+    """休市不重複刷新：盤中 15 分鐘，休市只排下個開盤醒來一次。"""
 
-    def test_trading_hours_refreshes_every_5_min(self):
+    def test_trading_hours_refreshes_every_15_min(self):
         self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 9, 0)), 900_000)
         self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 10, 0)), 900_000)
         self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 13, 35)), 900_000)
