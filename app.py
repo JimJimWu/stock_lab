@@ -114,6 +114,7 @@ from signals import (
     detect_divergence,
     detect_double_patterns,
     detect_rounded_patterns,
+    detect_consolidation_patterns,
     detect_granville_signals,
     indicator_summary,
     signal_tags,
@@ -2566,6 +2567,7 @@ if df is not None and not df.empty:
     # 🌟 【第 2 層：核心交易雙屏對齊】
     # ==============================================================================
     pattern_hits = []  # 型態偵測（純顯示輔助），先初始化避免無資料分支 NameError
+    consolidation_hits = []  # 整理型態候選（試做純顯示），同上先初始化
     col_chart, col_telemetry = st.columns([2.4, 1.6])
     
     with col_chart:
@@ -2657,6 +2659,8 @@ if df is not None and not df.empty:
 
         # 型態反轉偵測（W底/M頂＋圓弧底/頂，純顯示輔助、非買賣訊號）：畫頸線與等距目標價
         pattern_hits = detect_double_patterns(df) + detect_rounded_patterns(df)
+        # 整理型態候選（箱形/上升・下降三角形，試做純顯示）：不加分、不推播、不改排序
+        consolidation_hits = detect_consolidation_patterns(df)
         pattern_hits.sort(key=lambda r: 0 if r["status"] == "CONFIRMED" else 1)
         _pattern_labels = {"W_BOTTOM": "W底", "M_TOP": "M頂",
                            "ROUNDED_BOTTOM": "圓弧底", "ROUNDED_TOP": "圓弧頂"}
@@ -2682,6 +2686,18 @@ if df is not None and not df.empty:
                 annotation_bordercolor=dp_color, annotation_borderwidth=1,
                 row=1, col=1,
             )
+
+        for _ch in consolidation_hits:
+            for _bound, _bname in ((_ch["upper"], "今日候選上緣"), (_ch["lower"], "今日候選下緣")):
+                fig.add_hline(
+                    y=_bound, line_dash="dash", line_color="#A78BFA", line_width=1.4,
+                    annotation_text=f" 📦 {_bname} {_bound} ",
+                    annotation_position="top left",
+                    annotation_font=dict(color="#EDE9FE", size=12),
+                    annotation_bgcolor="rgba(46, 16, 101, 0.85)",
+                    annotation_bordercolor="#A78BFA", annotation_borderwidth=1,
+                    row=1, col=1,
+                )
 
         # 第 2 層：三色成交量 + 5日均量
         vol_colors = []
@@ -2940,7 +2956,7 @@ if df is not None and not df.empty:
     granville_results = detect_granville_signals(df)
 
     # 2. 若有符合的葛蘭碧法則，以精美 Dark Mode 徽章卡片呈現
-    with st.expander(f"葛蘭碧＋型態偵測｜葛蘭碧 {len(granville_results)} 條・型態 {len(pattern_hits)} 個", expanded=bool(granville_results or pattern_hits)):
+    with st.expander(f"葛蘭碧＋型態偵測｜葛蘭碧 {len(granville_results)} 條・型態 {len(pattern_hits)} 個・整理候選 {len(consolidation_hits)} 個", expanded=bool(granville_results or pattern_hits or consolidation_hits)):
         st.markdown("#### 🧭 葛蘭碧法則位階偵測（八條：①②③④買進・⑤⑥⑦賣出・⑧警示，僅附加標註）")
         if not granville_results:
             st.caption("目前未觸發任何葛蘭碧法則。")
@@ -2986,6 +3002,30 @@ if df is not None and not df.empty:
                         • <b>量能確認</b>：{dp['vol_note']}<br>
                         • <b>型態解讀</b>：{dp['detail']}<br>
                         • <i>型態偵測為顯示輔助，未經回測驗證，非買賣訊號。</i>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        # 整理型態候選卡片（試做純顯示，不加分、不推播、非買賣訊號）
+        st.markdown("#### 📦 整理型態候選（箱形／上升・下降三角形，試做僅供參考）")
+        st.caption(
+            "白話看：箱形＝股價在固定上下緣之間來回；上升三角形＝上緣不動、低點墊高；"
+            "下降三角形＝下緣不動、高點降低。這裡只標「候選」，未經回測驗證，"
+            "不加分、不推播；等收盤有效突破／跌破邊界並站穩，才有方向。"
+        )
+        if not consolidation_hits:
+            st.caption("目前未偵測到整理型態候選（看近 25~70 日，每側邊界至少碰 3 次才標）。")
+        for _ch in consolidation_hits:
+            st.markdown(
+                f"""
+                <div style="background-color: #1e293b; border-left: 5px solid {_ch['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                    <span style="color: {_ch['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{_ch['badge']}</span>
+                    <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                        • <b>上緣／下緣</b>：{_ch['upper']} 元（碰 {_ch['upper_touches']} 次）／ {_ch['lower']} 元（碰 {_ch['lower_touches']} 次）<br>
+                        • <b>量能註記</b>：{_ch['vol_note']}<br>
+                        • <b>型態解讀</b>：{_ch['detail']}<br>
+                        • <i>整理型態為試做顯示輔助，未經回測驗證，非買賣訊號。</i>
                     </div>
                 </div>
                 """,

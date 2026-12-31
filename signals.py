@@ -830,6 +830,213 @@ def detect_rounded_patterns(df_kline, lookback=120, min_depth_pct=0.06,
         r.pop("_dist", None)
     return results
 
+# ==============================================================================
+# 📦 整理型態候選：箱形 / 上升・下降三角形（試做，純顯示、非買賣訊號）
+# ==============================================================================
+# 參數口徑（第一期試做，未經回測驗證）：
+# - 多視窗 25~70 日（每 5 日一檔），取最佳 1 個候選，避免同股多標籤閃爍。
+# - 邊界用 pivot（前後各 2 根）多點最小平方擬合，不用兩點連線；
+#   RANSAC 選內點排除內部轉折/異常尖峰，再多點擬合（配對只找內點）。
+# - 觸碰容忍度 tol = max(0.5*ATR14, 現價 0.8%)；每側觸碰 >= 3 次、
+#   觸碰跨度 >= 12 日、型態跨度 >= 20 日、最後觸碰在近 16 日內。
+# - 水平邊：|斜率| <= 0.06%/日；斜邊：上升 >= 0.08%/日、下降 <= -0.08%/日
+#   （中間地帶視為不明確，不標）。箱高 3%~20%（更寬視為大波動，不標整理）。
+# - 三角形另驗收斂：末端高度 <= 起始 85% 且 >= 30%。
+# - 收盤在邊界外 0.3*ATR 以上只標「候選突破/跌破待確認」，不當訊號；
+#   超出 0.8 倍箱高視為型態已過期不標。量縮/量比只作註記，不加分。
+# - 不進評分、Top3、推播、掃描排序或回測。對稱三角形/楔形/旗形本期不做。
+
+def _linreg(points):
+    n = len(points)
+    sx = sum(p[0] for p in points)
+    sy = sum(p[1] for p in points)
+    sxx = sum(p[0] * p[0] for p in points)
+    sxy = sum(p[0] * p[1] for p in points)
+    den = n * sxx - sx * sx
+    if den == 0:
+        return 0.0, sy / n
+    slope = (n * sxy - sx * sy) / den
+    return slope, (sy - slope * sx) / n
+
+
+def _fit_boundary(points, tol):
+    """穩健擬合邊界線，回傳 (slope, intercept, touches, rms) 或 None。
+
+    先以 pivot 配對做 RANSAC 選內點（配對只用來找內點集合），
+    再對內點做多點最小平方擬合，不用兩點連線當邊界。
+    這樣型態內部的局部轉折（例如跌破前的低高點）不會拉偏邊界，
+    避免候選突破標得到、候選跌破卻系統性漏標。
+    """
+    pts = list(points)
+    if len(pts) < 3:
+        return None
+    best = None
+    for a in range(len(pts)):
+        for b in range(a + 1, len(pts)):
+            (x1, y1), (x2, y2) = pts[a], pts[b]
+            if x2 - x1 < 10:
+                continue
+            slope = (y2 - y1) / (x2 - x1)
+            intercept = y1 - slope * x1
+            inliers = [p for p in pts if abs(p[1] - (slope * p[0] + intercept)) <= tol]
+            if len(inliers) < 3:
+                continue
+            rms = (sum((p[1] - (slope * p[0] + intercept)) ** 2 for p in inliers)
+                   / len(inliers)) ** 0.5
+            span = inliers[-1][0] - inliers[0][0]
+            score = (len(inliers), -rms, span)  # rms 優先於跨度，避免斜線搶走真邊界
+            if best is None or score > best[0]:
+                best = (score, inliers)
+    if best is None:
+        return None
+    inliers = best[1]
+    for _ in range(2):  # 多點擬合後重算內點，再擬合一次收斂
+        slope, intercept = _linreg(inliers)
+        refined = [p for p in pts if abs(p[1] - (slope * p[0] + intercept)) <= tol]
+        if len(refined) < 3 or refined == inliers:
+            break
+        inliers = refined
+    slope, intercept = _linreg(inliers)
+    touches = [p for p in pts if abs(p[1] - (slope * p[0] + intercept)) <= tol]
+    if len(touches) < 3:
+        return None
+    rms = (sum((p[1] - (slope * p[0] + intercept)) ** 2 for p in touches) / len(touches)) ** 0.5
+    return slope, intercept, touches, rms
+
+
+def detect_consolidation_patterns(df_kline):
+    """偵測箱形／上升・下降三角形候選，回傳 list[dict]（至多 1 個）。
+
+    試做純顯示：不參與主訊號、評分、Top3、推播、掃描排序或回測。
+    文字一律寫「候選」，突破只標待確認，不是買賣訊號。
+    """
+    if df_kline is None or len(df_kline) < 35:
+        return []
+    try:
+        highs = [float(x) for x in df_kline["High"].tolist()]
+        lows = [float(x) for x in df_kline["Low"].tolist()]
+        closes = [float(x) for x in df_kline["Close"].tolist()]
+        vols = [float(x) for x in df_kline["Volume"].tolist()]
+    except Exception:
+        return []
+    n = len(closes)
+    if closes[-1] <= 0 or any(c != c or c <= 0 for c in closes[-35:]):
+        return []
+    # ATR14（近 14 日真實區間均值）
+    trs = []
+    for i in range(max(1, n - 14), n):
+        trs.append(max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]),
+                       abs(lows[i] - closes[i - 1])))
+    atr = sum(trs) / len(trs) if trs else 0.0
+    tol = max(0.5 * atr, closes[-1] * 0.008)
+    prev5 = vols[-6:-1]
+    vol_base = sum(prev5) / len(prev5) if prev5 else 0
+    vol_ratio = round(vols[-1] / vol_base, 2) if vol_base > 0 else 1.0
+
+    best = None
+    for length in range(70, 24, -5):
+        if length > n:
+            continue
+        start = n - length
+        peaks = [(start + i, v) for i, v in _dp_pivots(highs[start:], "peak")]
+        troughs = [(start + i, v) for i, v in _dp_pivots(lows[start:], "trough")]
+        up = _fit_boundary(peaks, tol)
+        lo = _fit_boundary(troughs, tol)
+        if not up or not lo:
+            continue
+        u_slope, u_int, u_touch, u_rms = up
+        l_slope, l_int, l_touch, l_rms = lo
+        if u_rms > 0.8 * tol or l_rms > 0.8 * tol:
+            continue
+        if u_touch[-1][0] - u_touch[0][0] < 12 or l_touch[-1][0] - l_touch[0][0] < 12:
+            continue
+        x0 = max(u_touch[0][0], l_touch[0][0])
+        x1 = n - 1
+        if x1 - min(u_touch[0][0], l_touch[0][0]) < 20:
+            continue
+        if max(u_touch[-1][0], l_touch[-1][0]) < n - 16:
+            continue  # 最後觸碰太久以前，型態不新鮮
+        price = closes[-1]
+        u_pct = u_slope / price * 100
+        l_pct = l_slope / price * 100
+        upper_end = u_slope * x1 + u_int
+        lower_end = l_slope * x1 + l_int
+        height_start = (u_slope * x0 + u_int) - (l_slope * x0 + l_int)
+        height_end = upper_end - lower_end
+        if height_start <= 0 or height_end <= 1.5 * tol:
+            continue
+        height_pct = (height_start + height_end) / 2 / price * 100
+        if not (3.0 <= height_pct <= 20.0):
+            continue
+        flat_u, flat_l = abs(u_pct) <= 0.06, abs(l_pct) <= 0.06
+        if flat_u and flat_l:
+            if not (0.75 <= height_end / height_start <= 1.33):
+                continue
+            ptype, label = "BOX", "箱形整理"
+        elif flat_u and l_pct >= 0.08:
+            if not (0.30 <= height_end / height_start <= 0.85):
+                continue
+            ptype, label = "ASC_TRIANGLE", "上升三角形"
+        elif flat_l and u_pct <= -0.08:
+            if not (0.30 <= height_end / height_start <= 0.85):
+                continue
+            ptype, label = "DESC_TRIANGLE", "下降三角形"
+        else:
+            continue
+        #  containment：型態期間收盤大多落在邊界內
+        seg = range(min(u_touch[0][0], l_touch[0][0]), n)
+        inside = sum(1 for i in seg
+                     if l_slope * i + l_int - tol <= closes[i] <= u_slope * i + u_int + tol)
+        if inside / len(list(seg)) < 0.85:
+            continue
+        # 現價位置：超出太多視為已過期
+        if price > upper_end + 0.8 * height_end or price < lower_end - 0.8 * height_end:
+            continue
+        if price > upper_end + 0.3 * atr:
+            status, status_label = "CANDIDATE_BREAKOUT", "候選突破待確認"
+        elif price < lower_end - 0.3 * atr:
+            status, status_label = "CANDIDATE_BREAKDOWN", "候選跌破待確認"
+        else:
+            status, status_label = "CANDIDATE_FORMING", "形成中"
+        seg_vols = vols[start:]
+        half = len(seg_vols) // 2
+        first_v = sum(seg_vols[:half]) / half if half else 0
+        second_v = sum(seg_vols[half:]) / (len(seg_vols) - half) if len(seg_vols) > half else 0
+        shrink = round(second_v / first_v, 2) if first_v > 0 else 1.0
+        score = (len(u_touch) + len(l_touch)) * 10 + (x1 - x0) / 10 \
+            - (u_rms + l_rms) / tol * 5
+        cand = {
+            "type": ptype, "status": status,
+            "badge": f"📦 {label}候選（{status_label}）",
+            "color": "#A78BFA",
+            "upper": round(upper_end, 2), "lower": round(lower_end, 2),
+            "upper_touches": len(u_touch), "lower_touches": len(l_touch),
+            "span_days": int(x1 - min(u_touch[0][0], l_touch[0][0]) + 1),
+            "height_pct": round(height_pct, 1),
+            "vol_ratio": vol_ratio, "vol_shrink_ratio": shrink,
+            "atr": round(atr, 2), "tolerance": round(tol, 2),
+            "vol_note": (f"整理期後半量／前半量 {shrink}x"
+                         f"（{'量縮' if shrink < 0.9 else '量能未明顯收斂'}）；"
+                         f"今日量比 {vol_ratio}x（量能只作註記，不加分）"),
+            "detail": (f"上緣約 {round(upper_end, 2)} 元（碰 {len(u_touch)} 次）、"
+                       f"下緣約 {round(lower_end, 2)} 元（碰 {len(l_touch)} 次），"
+                       f"近 {int(x1 - min(u_touch[0][0], l_touch[0][0]) + 1)} 日邊界成形"
+                       f"（高度約 {round(height_pct, 1)}%）。"
+                       + ("收盤已站上上緣，只是候選突破，要等站穩與量能確認，留意假突破。"
+                          if status == "CANDIDATE_BREAKOUT" else
+                          "收盤已跌破下緣，只是候選跌破，要等確認是否站回，留意假跌破。"
+                          if status == "CANDIDATE_BREAKDOWN" else
+                          "還在區間內，方向未定，等收盤有效突破或跌破邊界再判斷。")),
+            "_score": score,
+        }
+        if best is None or score > best["_score"]:
+            best = cand
+    if best is None:
+        return []
+    best.pop("_score", None)
+    return [best]
+
+
 
 def indicator_summary(rows):
     """圖表下方指標重點摘要（純顯示）：rows 為舊→新 dict 序列。
