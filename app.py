@@ -40,15 +40,15 @@ st.markdown("""<style>
 </style>""", unsafe_allow_html=True)
 
 # 背景自動刷新改在 tw_time 匯入後設定（見下方全域時間判定處）：
-# 盤中每 5 分鐘刷新，休市不重複刷新、只在下個開盤醒來一次。
+# 盤中每 15 分鐘刷新，休市不重複刷新、只在下個開盤醒來一次。
 
 # 安全讀取邏輯：優先讀取 Secrets，若無則報錯
 GEMINI_API_KEY = st.secrets.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
 
 if not GEMINI_API_KEY:
     st.error("❌ 偵測不到 API 金鑰！請至 Streamlit Cloud Secrets 設定 'GEMINI_API_KEY'")
-    # 錯誤狀態保留 5 分鐘自動重試（Secrets 補好後不用手動重新整理）
-    st_autorefresh(interval=300000, key="f5_refresh_error_retry")
+    # 錯誤狀態保留 15 分鐘自動重試（Secrets 補好後不用手動重新整理）
+    st_autorefresh(interval=900000, key="f5_refresh_error_retry")
     st.stop()
 else:
     genai.configure(api_key=GEMINI_API_KEY)
@@ -208,7 +208,7 @@ is_weekday = now.weekday() < 5
 is_trading_hours = _is_trading_hours_tw(now)
 
 # --- 背景自動刷新 ---
-# 盤中每 5 分鐘觸發 rerun 抓最新數據（不觸發 AI）；休市（盤前／盤後／
+# 盤中每 15 分鐘觸發 rerun 抓最新數據（全頁重跑，間隔拉長避免打斷操作）（不觸發 AI）；休市（盤前／盤後／
 # 週末／TWSE 假日）不重複刷新避免畫面閃爍，只排一次在下個交易日
 # 09:00 醒來，之後自動回到盤中節奏。
 count = st_autorefresh(interval=autorefresh_interval_ms(now), key="f5_refresh")

@@ -98,10 +98,10 @@ def _is_trading_day(day):
     return day.weekday() < 5 and not is_market_holiday(day)
 
 
-def autorefresh_interval_ms(now=None, interval_ms=300_000):
+def autorefresh_interval_ms(now=None, interval_ms=900_000):
     """儀表板自動刷新間隔（毫秒）。
 
-    盤中（平日非假日 09:00–13:35）回傳 interval_ms（預設 5 分鐘）。
+    盤中（平日非假日 09:00–13:35）回傳 interval_ms（預設 15 分鐘，全頁重跑避免太頻繁打斷操作）。
     休市（盤前／盤後／週末／假日）不重複刷新：回傳「距離下一個交易日
     09:00 還剩多少毫秒（+2 秒緩衝）」，讓開著的頁面只在下次開盤醒來
     一次，之後自動回到盤中節奏，不必手動重新整理。

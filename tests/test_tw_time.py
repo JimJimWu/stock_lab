@@ -191,9 +191,9 @@ class TestAutorefreshInterval(unittest.TestCase):
     """休市不重複刷新：盤中 5 分鐘，休市只排下個開盤醒來一次。"""
 
     def test_trading_hours_refreshes_every_5_min(self):
-        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 9, 0)), 300_000)
-        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 10, 0)), 300_000)
-        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 13, 35)), 300_000)
+        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 9, 0)), 900_000)
+        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 10, 0)), 900_000)
+        self.assertEqual(autorefresh_interval_ms(tw_dt(FRI, 13, 35)), 900_000)
 
     def test_holiday_wakes_next_trading_day_open(self):
         # 2026-12-25 週五行憲紀念日休市 → 下個交易日 12-28 週一 09:00
@@ -205,7 +205,7 @@ class TestAutorefreshInterval(unittest.TestCase):
             .total_seconds() * 1000
         ) + 2000
         self.assertEqual(interval, expected)
-        self.assertGreater(interval, 300_000)
+        self.assertGreater(interval, 900_000)
 
     def test_weekend_and_after_close_wake_monday(self):
         monday_open = tw_dt(MON, 9, 0)
@@ -253,7 +253,7 @@ class TestAutorefreshInterval(unittest.TestCase):
     def test_unknown_year_fails_open(self):
         # 假日表未涵蓋的年度（如 2028）平日盤中照常刷新，不誤停交易日
         moment = tw_dt(datetime.date(2028, 1, 3), 10, 0)  # 週一
-        self.assertEqual(autorefresh_interval_ms(moment), 300_000)
+        self.assertEqual(autorefresh_interval_ms(moment), 900_000)
 
     def test_trading_day_not_marked_holiday(self):
         self.assertFalse(is_market_holiday(FRI))
