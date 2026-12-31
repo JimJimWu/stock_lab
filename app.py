@@ -40,15 +40,16 @@ st.markdown("""<style>
 </style>""", unsafe_allow_html=True)
 
 # 背景自動刷新改在 tw_time 匯入後設定（見下方全域時間判定處）：
-# 盤中每 15 分鐘刷新，休市不重複刷新、只在下個開盤醒來一次。
+# 盤中每 5 分鐘刷新，盤後完全停止；側欄開關可關閉（見下方全域時間判定處）。
 
 # 安全讀取邏輯：優先讀取 Secrets，若無則報錯
 GEMINI_API_KEY = st.secrets.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
 
 if not GEMINI_API_KEY:
     st.error("❌ 偵測不到 API 金鑰！請至 Streamlit Cloud Secrets 設定 'GEMINI_API_KEY'")
-    # 錯誤狀態保留 15 分鐘自動重試（Secrets 補好後不用手動重新整理）
-    st_autorefresh(interval=900000, key="f5_refresh_error_retry")
+    # 錯誤狀態保留 5 分鐘自動重試（Secrets 補好後不用手動重新整理；
+    # 此頁尚未渲染側欄開關，不受開關控制）
+    st_autorefresh(interval=300000, key="f5_refresh_error_retry")
     st.stop()
 else:
     genai.configure(api_key=GEMINI_API_KEY)
@@ -100,6 +101,8 @@ del _local_module
 from tw_time import (
     apply_ohlcv_row,
     autorefresh_interval_ms,
+    autorefresh_limit,
+    is_market_open,
     cache_ttl_seconds,
     decide_kline_action,
     has_opened_today,
@@ -208,10 +211,28 @@ is_weekday = now.weekday() < 5
 is_trading_hours = _is_trading_hours_tw(now)
 
 # --- 背景自動刷新 ---
-# 盤中每 15 分鐘觸發 rerun 抓最新數據（全頁重跑，間隔拉長避免打斷操作）（不觸發 AI）；休市（盤前／盤後／
-# 週末／TWSE 假日）不重複刷新避免畫面閃爍，只排一次在下個交易日
-# 09:00 醒來，之後自動回到盤中節奏。
-count = st_autorefresh(interval=autorefresh_interval_ms(now), key="f5_refresh")
+# 盤中每 5 分鐘觸發 rerun 抓最新數據（不觸發 AI）。盤前／盤後／週末／
+# 假日完全不呼叫 st_autorefresh、不掛計時器，開著的頁面不會自己重跑
+# 打斷閱讀；隔日開盤需手動重新整理或重開頁面才恢復盤中節奏。
+# 側欄開關（下方渲染，狀態存 session_state）關閉時同樣完全不刷新；
+# 這裡先讀 session_state，開關切換觸發 rerun 後即生效。
+if "auto_refresh_enabled" not in st.session_state:
+    st.session_state["auto_refresh_enabled"] = True
+_refresh_interval = autorefresh_interval_ms(
+    now, enabled=st.session_state["auto_refresh_enabled"]
+)
+count = (
+    st_autorefresh(
+        interval=_refresh_interval,
+        # 下一次刷新若跨過收盤，用 limit 擋下，收盤後不多跳一次
+        limit=autorefresh_limit(
+            now, enabled=st.session_state["auto_refresh_enabled"]
+        ),
+        key="f5_refresh",
+    )
+    if _refresh_interval is not None
+    else 0
+)
 
 DEFAULT_STOCKS = {
     # === 半導體與先進封測 (核心戰略區) ===
@@ -2038,6 +2059,21 @@ with st.sidebar:
         st.rerun()
 
     app_mode = st.session_state['app_mode']
+    st.sidebar.divider()
+
+    # 自動刷新開關：狀態存 session_state，頁面頂部依此決定是否掛計時器。
+    st.sidebar.toggle(
+        "自動刷新（盤中每 5 分鐘）",
+        key="auto_refresh_enabled",
+        help="開啟：盤中每 5 分鐘自動更新，盤後自動停止。"
+             "關閉：完全不自動更新，看一半不會被打斷，要新資料請手動重新整理。",
+    )
+    if not st.session_state["auto_refresh_enabled"]:
+        st.sidebar.caption("自動刷新：已關閉，不會自己更新。")
+    elif is_market_open(now):
+        st.sidebar.caption("自動刷新：開啟中，目前盤中，每 5 分鐘更新一次。")
+    else:
+        st.sidebar.caption("自動刷新：開啟中，目前盤後／休市，已停止更新；下個交易日開盤後請手動重新整理一次。")
     st.sidebar.divider()
 
     status, drop_pct, close_idx = get_market_weather()

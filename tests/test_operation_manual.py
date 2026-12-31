@@ -56,6 +56,16 @@ def test_manual_radar_temp_cannot_convert_yet():
         assert stale not in SIMPLE
 
 
+def test_manual_autorefresh_toggle():
+    label = "自動刷新（盤中每 5 分鐘）"
+    assert label in APP
+    for text in (MANUAL, SIMPLE):
+        assert label in text
+        assert "盤後" in text and "停止" in text
+    assert "15 分鐘" not in MANUAL and "15 分鐘" not in SIMPLE
+    assert "auto_refresh_enabled" in APP
+
+
 class TestOperationManual(unittest.TestCase):
     def test_radar_counts(self):
         test_manual_explains_radar_temp_counts()
@@ -68,6 +78,9 @@ class TestOperationManual(unittest.TestCase):
 
     def test_cannot_convert_yet(self):
         test_manual_radar_temp_cannot_convert_yet()
+
+    def test_autorefresh_toggle(self):
+        test_manual_autorefresh_toggle()
 
 
 if __name__ == "__main__":
