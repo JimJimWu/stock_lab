@@ -58,7 +58,7 @@ class TestIndicatorSummary(unittest.TestCase):
         self.assertIn("無即時掛單資料", app)
         # 彩色摘要整合原右下小卡：均線分色、金叉死叉分色，且右下重複小卡已移除
         self.assertIn("color:orange", app)
-        self.assertIn("color:#60a5fa", app)
+        self.assertIn("color:#828fff", app)
         self.assertIn("color:violet", app)
         self.assertIn("DIF 在 DEA 上（偏多）", app)
         self.assertIn("DIF 在 DEA 下（偏空）", app)
