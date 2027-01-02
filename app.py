@@ -1674,7 +1674,7 @@ def render_backtest_dashboard():
     
         with col_info:
             st.markdown("""
-            <div style="background: linear-gradient(145deg, #141516, #0f1011); 
+            <div style="background: #0f1011; 
                         border: 1px solid #23252a; 
                         border-left: 5px solid #828fff; 
                         padding: 18px 20px; 
@@ -2028,7 +2028,7 @@ def render_backtest_dashboard():
                 st.success(f"🎯 **即時週期勝率指引**：{insight_summary}")
 
             st.markdown("""
-            <div style="background: linear-gradient(135deg, #141516, #0f1011); 
+            <div style="background: #0f1011; 
                         border: 1px solid #23252a; 
                         border-radius: 10px; 
                         padding: 14px 18px; 
@@ -2114,8 +2114,8 @@ def _fetch_market_weather():
 # ==============================================================================
 with st.sidebar:
     st.sidebar.markdown("""
-        <div style="background: linear-gradient(135deg, #1e3a8a, #000000); padding: 20px; border-radius: 15px; border: 1.5px solid #5e6ad2; text-align: center; box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);">
-            <h1 style="color: #828fff; font-size: 20px; font-weight: 900; margin: 0; letter-spacing: 2px;">🚀 戰情操控中心</h1>
+        <div style="background: #0f1011; padding: 20px; border-radius: 12px; border: 1px solid #23252a; text-align: center;">
+            <h1 style="color: #f7f8f8; font-size: 20px; font-weight: 900; margin: 0; letter-spacing: 2px;">🚀 戰情操控中心</h1>
             <p style="color: #8a8f98; font-size: 12px; margin-top:8px; font-weight: 500;">吳秉諺 專屬 AI 投資系統 __APP_VERSION__</p>
         </div>
         """.replace("__APP_VERSION__", APP_VERSION), unsafe_allow_html=True)
@@ -2624,7 +2624,7 @@ if df is not None and not df.empty:
     # ==============================================================================
     # 🌟 【第 1 層：頂部全寬戰情大看板】
     # ==============================================================================
-    st.markdown(f"""<div style="background: linear-gradient(90deg, #111827, #000000); border-left: 10px solid {color}; padding: 18px 25px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 15px; border-top: 1px solid #141516; border-right: 1px solid #141516; border-bottom: 1px solid #141516;">
+    st.markdown(f"""<div style="background: #0f1011; border-left: 10px solid {color}; padding: 18px 25px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 15px; border-top: 1px solid #141516; border-right: 1px solid #141516; border-bottom: 1px solid #141516;">
 <div style="min-width: 0; flex:1 1 260px; display: flex; flex-direction: column; justify-content: space-between;">
 <div style="display: flex; align-items: baseline; gap: 15px; margin-bottom: 5px;">
 <h2 style="color:white; font-size: 32px; font-weight: 900; margin:0; letter-spacing: 1px;">{display_name}</h2>

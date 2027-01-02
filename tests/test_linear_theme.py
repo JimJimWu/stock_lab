@@ -84,6 +84,16 @@ class NoLegacySlateTest(unittest.TestCase):
             self.assertNotIn(old, APP.lower())
         self.assertIn("--linear-primary-hover-bg: #525fd0", APP)
 
+    def test_no_gradient_or_blue_title_residue(self):
+        # Linear 原則：層次靠 surface 階梯＋hairline，不靠漸層／陰影
+        self.assertNotIn("linear-gradient", APP)
+        for old in ("#1e3a8a", "#111827", "rgba(59, 130, 246"):
+            self.assertNotIn(old, APP)
+        # 側欄標題改平面 surface-1＋hairline＋ink
+        self.assertIn(
+            'background: #0f1011; padding: 20px; border-radius: 12px; '
+            'border: 1px solid #23252a; text-align: center;', APP)
+
 
 if __name__ == "__main__":
     unittest.main()
