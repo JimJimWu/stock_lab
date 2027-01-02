@@ -23,19 +23,95 @@ from version import APP_VERSION
 
 st.set_page_config(layout="wide", page_title=f"秉諺的黑馬雷達 {APP_VERSION}")
 
-# 版面密度（純顯示）：收緊上下留白與摺疊區塊間距，資訊多但不擠
+# Linear 設計（純顯示，色票見 .streamlit/config.toml）：
+# 近黑 canvas + surface 階梯 + 1px hairline 細邊框，單一薰衣草藍強調色；
+# 漲跌紅綠是台股語意色，不受主題影響（--stock-up / --stock-down 保留原色）。
 st.markdown("""<style>
+:root {
+  --linear-canvas: #010102;
+  --linear-surface-1: #0f1011;
+  --linear-surface-2: #141516;
+  --linear-surface-3: #18191a;
+  --linear-hairline: #23252a;
+  --linear-hairline-strong: #34343a;
+  --linear-ink: #f7f8f8;
+  --linear-ink-muted: #d0d6e0;
+  --linear-ink-subtle: #8a8f98;
+  --linear-primary: #5e6ad2;
+  --linear-primary-hover: #828fff;
+  --linear-primary-focus: #5e69d1;
+  --stock-up: #f87171;
+  --stock-down: #4ade80;
+}
+html, body, .stApp {
+  font-family: Inter, "SF Pro Display", -apple-system, system-ui, "Segoe UI",
+    Roboto, "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+.stApp {background-color: var(--linear-canvas); color: var(--linear-ink);}
 .block-container {padding-top: 2.5rem; padding-bottom: 2rem;}
+.block-container h1, .block-container h2, .block-container h3 {
+  color: var(--linear-ink); font-weight: 600; letter-spacing: -0.02em;
+}
+.block-container h3 {margin-top: 0.6rem; margin-bottom: 0.4rem;}
+.block-container hr {margin: 0.7rem 0; border-color: var(--linear-hairline);}
+.block-container a {color: var(--linear-primary-hover);}
+::selection {background: rgba(94, 106, 210, 0.35);}
+/* 側欄：surface-1 面 + 右側 hairline；收合鈕保持清楚可點 */
+[data-testid="stSidebar"] {
+  background-color: var(--linear-surface-1);
+  border-right: 1px solid var(--linear-hairline);
+}
+[data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"] {
+  background-color: var(--linear-surface-2);
+  border: 1px solid var(--linear-hairline-strong);
+  border-radius: 8px; color: var(--linear-ink); opacity: 1;
+}
+/* 卡片感：摺疊區塊 / 指標 / 表格一律 surface-1 + hairline + 12px 圓角 */
 [data-testid="stExpander"] {margin-bottom: 0.35rem;}
 [data-testid="stSidebar"] [data-testid="stExpander"] {margin-bottom: 0.25rem;}
-[data-testid="stExpander"] summary {font-size: 15px; font-weight: 650; color: #e2e8f0; min-height: 2.6rem;}
+[data-testid="stExpander"] details {
+  background-color: var(--linear-surface-1);
+  border: 1px solid var(--linear-hairline); border-radius: 12px;
+}
+[data-testid="stExpander"] summary {font-size: 15px; font-weight: 600; color: var(--linear-ink); min-height: 2.6rem;}
 [data-testid="stExpander"] summary svg {width: 22px; height: 22px; flex: none;}
-[data-testid="stCaptionContainer"] p, .stCaption p {color: #cbd5e1 !important; font-size: 0.92rem !important; line-height: 1.55;}
-.block-container h3 {margin-top: 0.6rem; margin-bottom: 0.4rem;}
-.block-container hr {margin: 0.7rem 0;}
+[data-testid="stMetric"] {
+  background-color: var(--linear-surface-1);
+  border: 1px solid var(--linear-hairline); border-radius: 12px;
+  padding: 12px 16px;
+}
+[data-testid="stDataFrame"] {
+  border: 1px solid var(--linear-hairline); border-radius: 12px;
+}
+[data-testid="stCaptionContainer"] p, .stCaption p {color: var(--linear-ink-muted) !important; font-size: 0.92rem !important; line-height: 1.55;}
+/* 按鈕 / 輸入：8px 圓角、hairline 邊框，強調色只用在主按鈕與 focus */
+.stButton > button, .stDownloadButton > button {
+  border: 1px solid var(--linear-hairline-strong); border-radius: 8px;
+  background-color: var(--linear-surface-1); color: var(--linear-ink);
+  font-weight: 500; padding: 8px 14px;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  border-color: var(--linear-primary); color: var(--linear-ink);
+}
+.stButton > button[kind="primary"], .stDownloadButton > button[kind="primary"],
+.stButton > button[data-testid="stBaseButton-primary"],
+.stDownloadButton > button[data-testid="stBaseButton-primary"] {
+  background-color: var(--linear-primary); border-color: var(--linear-primary); color: #ffffff;
+}
+.stButton > button[kind="primary"]:hover, .stDownloadButton > button[kind="primary"]:hover,
+.stButton > button[data-testid="stBaseButton-primary"]:hover,
+.stDownloadButton > button[data-testid="stBaseButton-primary"]:hover {
+  background-color: var(--linear-primary-hover); border-color: var(--linear-primary-hover);
+}
+.stTextInput input, .stNumberInput input, .stTextArea textarea {border-radius: 8px;}
+button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--linear-primary-focus); outline-offset: 1px;
+}
+[data-baseweb="tab-highlight"] {background-color: var(--linear-primary);}
 @media (max-width: 640px) {
-  .block-container {padding-left: 0.7rem; padding-right: 0.7rem;}
+  .block-container {padding-left: 0.7rem; padding-right: 0.7rem; max-width: 100%;}
   [data-testid="stExpander"] summary {font-size: 14px;}
+  [data-testid="stMetric"] {padding: 8px 12px;}
 }
 </style>""", unsafe_allow_html=True)
 

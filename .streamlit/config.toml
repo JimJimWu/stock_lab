@@ -1,0 +1,11 @@
+# Linear 設計主題（純顯示）
+# 來源：VoltAgent/awesome-design-md 的 design-md/linear.app/DESIGN.md（MIT）
+# canvas #010102 / surface-1 #0f1011 / ink #f7f8f8 / primary #5e6ad2
+# 漲跌紅綠為台股語意色，保留在 app.py 既有 inline 樣式，不由主題覆寫。
+[theme]
+base = "dark"
+primaryColor = "#5e6ad2"
+backgroundColor = "#010102"
+secondaryBackgroundColor = "#0f1011"
+textColor = "#f7f8f8"
+font = "sans serif"
