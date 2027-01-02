@@ -73,8 +73,16 @@ class ContrastTest(unittest.TestCase):
         self.assertGreater(_contrast("#d0d6e0", "#0f1011"), 7)    # muted/surface-1
         self.assertGreater(_contrast("#ffffff", "#5e6ad2"), 4.5)  # 主按鈕白字
         self.assertGreater(_contrast("#828fff", "#010102"), 4.5)  # 連結 hover 色
+        self.assertGreater(_contrast("#ffffff", "#525fd0"), 4.5)  # 主按鈕 hover 白字
         self.assertGreater(_contrast("#f87171", "#0f1011"), 4.5)  # 漲（紅）
         self.assertGreater(_contrast("#4ade80", "#0f1011"), 4.5)  # 跌（綠）
+
+
+class NoLegacySlateTest(unittest.TestCase):
+    def test_old_slate_and_sky_accent_removed(self):
+        for old in ("#1e293b", "#334155", "#cbd5e1", "#e2e8f0", "#38bdf8"):
+            self.assertNotIn(old, APP.lower())
+        self.assertIn("--linear-primary-hover-bg: #525fd0", APP)
 
 
 if __name__ == "__main__":

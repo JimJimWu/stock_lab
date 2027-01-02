@@ -39,6 +39,7 @@ st.markdown("""<style>
   --linear-ink-subtle: #8a8f98;
   --linear-primary: #5e6ad2;
   --linear-primary-hover: #828fff;
+  --linear-primary-hover-bg: #525fd0;
   --linear-primary-focus: #5e69d1;
   --stock-up: #f87171;
   --stock-down: #4ade80;
@@ -101,7 +102,7 @@ html, body, .stApp {
 .stButton > button[kind="primary"]:hover, .stDownloadButton > button[kind="primary"]:hover,
 .stButton > button[data-testid="stBaseButton-primary"]:hover,
 .stDownloadButton > button[data-testid="stBaseButton-primary"]:hover {
-  background-color: var(--linear-primary-hover); border-color: var(--linear-primary-hover);
+  background-color: var(--linear-primary-hover-bg); border-color: var(--linear-primary-hover-bg); color: #ffffff;
 }
 .stTextInput input, .stNumberInput input, .stTextArea textarea {border-radius: 8px;}
 button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible {
@@ -711,16 +712,16 @@ def custom_diagnostic_card(title, text, card_type="info"):
         "success": {"border": "#10b981", "title_color": "#34d399"},
         "warning": {"border": "#f59e0b", "title_color": "#fbbf24"},
         "error":   {"border": "#ef4444", "title_color": "#f87171"},
-        "info":    {"border": "#3b82f6", "title_color": "#60a5fa"}
+        "info":    {"border": "#5e6ad2", "title_color": "#828fff"}
     }
     cfg = theme_colors.get(card_type, theme_colors["info"])
     
     html_str = f"""
-    <div style="background-color: #1e293b; 
+    <div style="background-color: #141516; 
                 border-left: 6px solid {cfg['border']}; 
-                border-top: 1px solid #334155; 
-                border-right: 1px solid #334155; 
-                border-bottom: 1px solid #334155; 
+                border-top: 1px solid #23252a; 
+                border-right: 1px solid #23252a; 
+                border-bottom: 1px solid #23252a; 
                 padding: 12px 16px; 
                 border-radius: 8px; 
                 margin-bottom: 10px; 
@@ -729,7 +730,7 @@ def custom_diagnostic_card(title, text, card_type="info"):
         <h4 style="color: {cfg['title_color']}; margin: 0 0 6px 0; font-size: 19px; font-weight: 900; display: flex; align-items: center; gap: 6px;">
             {title}
         </h4>
-        <div style="color: #e2e8f0; margin: 0; font-size: 15px; line-height: 1.6; font-family: 'Microsoft JhengHei', sans-serif;">
+        <div style="color: #f7f8f8; margin: 0; font-size: 15px; line-height: 1.6; font-family: 'Microsoft JhengHei', sans-serif;">
             {text}
         </div>
     </div>
@@ -1673,17 +1674,17 @@ def render_backtest_dashboard():
     
         with col_info:
             st.markdown("""
-            <div style="background: linear-gradient(145deg, #1e293b, #0f172a); 
-                        border: 1px solid #334155; 
-                        border-left: 5px solid #38bdf8; 
+            <div style="background: linear-gradient(145deg, #141516, #0f1011); 
+                        border: 1px solid #23252a; 
+                        border-left: 5px solid #828fff; 
                         padding: 18px 20px; 
                         border-radius: 12px; 
                         box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);">
-                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid #334155; padding-bottom: 10px;">
+                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid #23252a; padding-bottom: 10px;">
                     <span style="font-size: 22px;">🏹</span>
-                    <span style="color: #38bdf8; font-size: 18px; font-weight: 900; letter-spacing: 0.5px;">連續鎖碼偵測核心指南</span>
+                    <span style="color: #828fff; font-size: 18px; font-weight: 900; letter-spacing: 0.5px;">連續鎖碼偵測核心指南</span>
                 </div>
-                <div style="color: #e2e8f0; font-size: 15px; line-height: 1.7; display: flex; flex-direction: column; gap: 10px;">
+                <div style="color: #f7f8f8; font-size: 15px; line-height: 1.7; display: flex; flex-direction: column; gap: 10px;">
                     <div>
                         🔍 <strong style="color: #67e8f9;">運作原理：</strong>
                         調閱歷史資料庫，過濾出最近 N 個交易日<strong>連續出現相同核心訊號</strong>的極端強勢股。
@@ -1937,7 +1938,7 @@ def render_backtest_dashboard():
                 "💀【出貨陷阱】": "#f87171",
                 "🐉【深水區潛龍】": "#fb923c",
                 "🔥【低檔底背離】": "#facc15",
-                "⚖️ 區間溫和": "#94a3b8"
+                "⚖️ 區間溫和": "#8a8f98"
             }
 
             grouped = df_plot.groupby(signal_col)
@@ -1971,7 +1972,7 @@ def render_backtest_dashboard():
                     best_period = periods[win_rates.index(best_val)]
                     dynamic_insights.append(f"**{signal_name}** 在 **{best_period}** 勝率最高（`{best_val:.1f}%`）")
 
-                line_color = signal_color_map.get(signal_name, "#38bdf8")
+                line_color = signal_color_map.get(signal_name, "#828fff")
                 fig.add_trace(go.Scatter(
                     x=periods, y=win_rates, mode='lines+markers+text',
                     name=signal_name, text=text_labels,
@@ -2027,38 +2028,38 @@ def render_backtest_dashboard():
                 st.success(f"🎯 **即時週期勝率指引**：{insight_summary}")
 
             st.markdown("""
-            <div style="background: linear-gradient(135deg, #1e293b, #0f172a); 
-                        border: 1px solid #334155; 
+            <div style="background: linear-gradient(135deg, #141516, #0f1011); 
+                        border: 1px solid #23252a; 
                         border-radius: 10px; 
                         padding: 14px 18px; 
                         margin-top: 15px;">
-                <div style="color: #60a5fa; font-weight: 800; font-size: 15px; margin-bottom: 8px;">
+                <div style="color: #828fff; font-weight: 800; font-size: 15px; margin-bottom: 8px;">
                     📚 雷達五大核心訊號實戰導航（將滑鼠移至 <span style="color:#facc15; font-size: 17px; cursor: help;">❓</span> 查看操盤定義）：
                 </div>
-                <div style="display: flex; flex-wrap: wrap; gap: 15px; font-size: 14px; color: #cbd5e1;">
+                <div style="display: flex; flex-wrap: wrap; gap: 15px; font-size: 14px; color: #d0d6e0;">
                     <div>
                         <strong>🚨【強勢突破】</strong>
-                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                        <span style="cursor: help; color: #828fff; font-weight: bold; font-size: 16px;" 
                               title="【量比 >= 1.15 倍 且無量能強流出】&#10;量能爆發且流向偏多。&#10;💡 操作建議：適合短打追價，若 T+1~T+3 勝率見頂應即時分批停利。">❓</span>
                     </div>
                     <div>
                         <strong>💎【大戶惜售】</strong>
-                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                        <span style="cursor: help; color: #828fff; font-weight: bold; font-size: 16px;" 
                               title="【量比 < 0.7 倍 極致量縮 + 站穩 5MA + RSI >= 50】&#10;極端洗盤結束，籌碼全數鎖定在莊家手中，散戶浮額出盡。&#10;💡 操作建議：真突破機率高達 90%，適合中長線持有 (T+5~T+10) 賺取完整波段。">❓</span>
                     </div>
                     <div>
                         <strong>🔥【低檔底背離】</strong>
-                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                        <span style="cursor: help; color: #828fff; font-weight: bold; font-size: 16px;" 
                               title="【股價創 10 日新低，但 RSI 拒絕破低且落於 < 40 超跌區】&#10;空方力道衰竭，主力大戶趁破底恐慌默默低接吸籌。&#10;💡 操作建議：屬於左側超跌反轉點，密切注意 T+3~T+5 黃金獲利期！">❓</span>
                     </div>
                     <div>
                         <strong>🐉【深水區潛龍】</strong>
-                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                        <span style="cursor: help; color: #828fff; font-weight: bold; font-size: 16px;" 
                               title="【回測 60MA 季線 / 240MA 年線 + 極致量縮 + RSI <= 35】&#10;回測長線支撐且無量能強流出，通常具備強大防禦彈力。&#10;💡 操作建議：安全低階位階，停損空間小、波段盈虧比極佳。">❓</span>
                     </div>
                     <div>
                         <strong>💀【出貨陷阱】</strong>
-                        <span style="cursor: help; color: #38bdf8; font-weight: bold; font-size: 16px;" 
+                        <span style="cursor: help; color: #828fff; font-weight: bold; font-size: 16px;" 
                               title="【成交量爆量 (>= 1.15倍)，但主力籌碼 5 日急劇大倒貨】&#10;高檔假拉抬真出貨，專誘多單追高的毒蘋果。&#10;💡 操作建議：嚴禁追高接刀！已有持股者應於紅棒逢高拔檔。">❓</span>
                     </div>
                 </div>
@@ -2113,9 +2114,9 @@ def _fetch_market_weather():
 # ==============================================================================
 with st.sidebar:
     st.sidebar.markdown("""
-        <div style="background: linear-gradient(135deg, #1e3a8a, #000000); padding: 20px; border-radius: 15px; border: 1.5px solid #3b82f6; text-align: center; box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);">
-            <h1 style="color: #60a5fa; font-size: 20px; font-weight: 900; margin: 0; letter-spacing: 2px;">🚀 戰情操控中心</h1>
-            <p style="color: #94a3b8; font-size: 12px; margin-top:8px; font-weight: 500;">吳秉諺 專屬 AI 投資系統 __APP_VERSION__</p>
+        <div style="background: linear-gradient(135deg, #1e3a8a, #000000); padding: 20px; border-radius: 15px; border: 1.5px solid #5e6ad2; text-align: center; box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);">
+            <h1 style="color: #828fff; font-size: 20px; font-weight: 900; margin: 0; letter-spacing: 2px;">🚀 戰情操控中心</h1>
+            <p style="color: #8a8f98; font-size: 12px; margin-top:8px; font-weight: 500;">吳秉諺 專屬 AI 投資系統 __APP_VERSION__</p>
         </div>
         """.replace("__APP_VERSION__", APP_VERSION), unsafe_allow_html=True)
 
@@ -2403,7 +2404,7 @@ if stock_info:
     s_url = stock_info.get("source_url") or f"https://www.google.com/search?q=台股+{stock_info.get('name', target_sid_str)}+產業分析"
     html_btn = (
         '<div style="text-align: right; margin-bottom: 10px;">'
-        f'<a href="{s_url}" target="_blank" style="color: #60a5fa; text-decoration: none; font-size: 13px; font-weight: 600;">'
+        f'<a href="{s_url}" target="_blank" style="color: #828fff; text-decoration: none; font-size: 13px; font-weight: 600;">'
         '🔍 查看 AI 參考來源網頁 →</a></div>'
     )
     st.sidebar.markdown(html_btn, unsafe_allow_html=True)
@@ -2487,7 +2488,7 @@ with st.sidebar.expander("系統後勤工具", expanded=False):
     if st.button("🚀 執行本地與雲端智慧合併", use_container_width=True, help="將本地 JSON 與 Google Sheets 取聯集智慧合併，絕不誤刪新資料！"):
         migrate_local_to_cloud()
     
-    st.markdown("<span style='font-size: 13px; color: #94a3b8;'>💾 離線備份下載 (供更新 Gem 與 GitHub)</span>", unsafe_allow_html=True)
+    st.markdown("<span style='font-size: 13px; color: #8a8f98;'>💾 離線備份下載 (供更新 Gem 與 GitHub)</span>", unsafe_allow_html=True)
     latest_db_json = json.dumps(st.session_state.get('INDUSTRY_DB', {}), ensure_ascii=False, indent=4)
     st.download_button(
         "📥 下載最新百科 (industry_db.json)",
@@ -2516,7 +2517,7 @@ with st.sidebar.expander("系統後勤工具", expanded=False):
         with open(SIGNAL_HISTORY_PATH, "rb") as f:
             st.download_button("📥 下載策略回測日誌", f.read(), "signal_history.csv", "text/csv", use_container_width=True)
         
-        st.markdown("<span style='font-size: 13px; color: #94a3b8;'>🔄 **維護與還原 (覆蓋現有日誌)**</span>", unsafe_allow_html=True)
+        st.markdown("<span style='font-size: 13px; color: #8a8f98;'>🔄 **維護與還原 (覆蓋現有日誌)**</span>", unsafe_allow_html=True)
         uploaded_csv = st.file_uploader("上傳 CSV", type=["csv"], label_visibility="collapsed")
         if uploaded_csv is not None:
             try:
@@ -2623,39 +2624,39 @@ if df is not None and not df.empty:
     # ==============================================================================
     # 🌟 【第 1 層：頂部全寬戰情大看板】
     # ==============================================================================
-    st.markdown(f"""<div style="background: linear-gradient(90deg, #111827, #000000); border-left: 10px solid {color}; padding: 18px 25px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 15px; border-top: 1px solid #1e293b; border-right: 1px solid #1e293b; border-bottom: 1px solid #1e293b;">
+    st.markdown(f"""<div style="background: linear-gradient(90deg, #111827, #000000); border-left: 10px solid {color}; padding: 18px 25px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 15px; border-top: 1px solid #141516; border-right: 1px solid #141516; border-bottom: 1px solid #141516;">
 <div style="min-width: 0; flex:1 1 260px; display: flex; flex-direction: column; justify-content: space-between;">
 <div style="display: flex; align-items: baseline; gap: 15px; margin-bottom: 5px;">
 <h2 style="color:white; font-size: 32px; font-weight: 900; margin:0; letter-spacing: 1px;">{display_name}</h2>
 <span style="font-size: 18px; color: {color}; font-weight: bold; background-color: rgba(255,255,255,0.05); padding: 2px 10px; border-radius: 20px;">RSI: {rsi_val:.1f}</span>
 </div>
 <p style="color:{color}; font-size: 20px; font-weight: bold; margin: 5px 0 0 0;">
-{msg} <span style="color: #475569; margin: 0 10px;">|</span> 
-<span style="color: #e2e8f0; font-size: 16px; background-color: #1e293b; padding: 4px 12px; border-radius: 6px; border: 1px solid #475569; display: inline-block; vertical-align: middle;">{vol_diag_msg}</span>
+{msg} <span style="color: #34343a; margin: 0 10px;">|</span> 
+<span style="color: #f7f8f8; font-size: 16px; background-color: #141516; padding: 4px 12px; border-radius: 6px; border: 1px solid #34343a; display: inline-block; vertical-align: middle;">{vol_diag_msg}</span>
 </p>
 </div>
 <div style="display: flex; align-items: center; gap: 20px; flex-wrap: wrap; justify-content: flex-end;">
-<div style="text-align: right; padding-right: 20px; border-right: 2px solid #334155;">
-<p style="color: #94a3b8; font-size: 12px; margin: 0 0 4px 0; font-weight: bold;">最新報價</p>
+<div style="text-align: right; padding-right: 20px; border-right: 2px solid #23252a;">
+<p style="color: #8a8f98; font-size: 12px; margin: 0 0 4px 0; font-weight: bold;">最新報價</p>
 <div style="display: flex; align-items: baseline; gap: 10px; justify-content: flex-end;">
 <span style="color: {price_color}; font-size: 38px; font-weight: 900; line-height: 1;">{round(current_price, 2)}</span>
 <span style="color: {price_color}; font-size: 18px; font-weight: bold;">{arrow} {abs(diff)} ({diff_pct}%)</span>
 </div>
 </div>
 <div style="display: flex; gap: 8px;">
- <div style="background-color: #1e293b; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #94a3b8; text-align: center;">
- <p style="color: #cbd5e1; font-size: 11px; margin: 0;">昨收</p>
- <p style="color: #e2e8f0; font-size: 17px; font-weight: bold; margin: 4px 0 0 0;">{round(prev_price, 2)}</p>
+ <div style="background-color: #141516; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #8a8f98; text-align: center;">
+ <p style="color: #d0d6e0; font-size: 11px; margin: 0;">昨收</p>
+ <p style="color: #f7f8f8; font-size: 17px; font-weight: bold; margin: 4px 0 0 0;">{round(prev_price, 2)}</p>
  </div>
- <div style="background-color: #1e293b; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #38bdf8; text-align: center;">
- <p style="color: #38bdf8; font-size: 11px; margin: 0;">開盤</p>
+ <div style="background-color: #141516; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #828fff; text-align: center;">
+ <p style="color: #828fff; font-size: 11px; margin: 0;">開盤</p>
  <p style="color: white; font-size: 17px; font-weight: bold; margin: 4px 0 0 0;">{round(today_open, 2)}</p>
  </div>
- <div style="background-color: #1e293b; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #ef4444; text-align: center;">
+ <div style="background-color: #141516; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #ef4444; text-align: center;">
  <p style="color: #ef4444; font-size: 11px; margin: 0;">最高</p>
  <p style="color: white; font-size: 17px; font-weight: bold; margin: 4px 0 0 0;">{round(today_high, 2)}</p>
  </div>
- <div style="background-color: #1e293b; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #10b981; text-align: center;">
+ <div style="background-color: #141516; width: 75px; padding: 8px 5px; border-radius: 8px; border: 1px solid #10b981; text-align: center;">
  <p style="color: #10b981; font-size: 11px; margin: 0;">最低</p>
  <p style="color: white; font-size: 17px; font-weight: bold; margin: 4px 0 0 0;">{round(today_low, 2)}</p>
  </div>
@@ -2664,7 +2665,7 @@ if df is not None and not df.empty:
 </div>""", unsafe_allow_html=True)
 
     # 價格橫幅下精簡摘要列（純顯示標籤，不進評分/訊號）
-    _tone_colors = {"up": "#f87171", "down": "#4ade80", "warn": "#fbbf24", "flat": "#cbd5e1"}
+    _tone_colors = {"up": "#f87171", "down": "#4ade80", "warn": "#fbbf24", "flat": "#d0d6e0"}
     _tag_chips = "".join(
         f'<span style="display:inline-block; margin:2px 6px 2px 0; padding:4px 11px; '
         f'border-radius:999px; border:1px solid {_tone_colors[_t["tone"]]}; '
@@ -2734,10 +2735,10 @@ if df is not None and not df.empty:
             text=resonance_hover_texts
         ), row=1, col=1)
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA5'], name="5MA", line=dict(color='#fb923c', width=1.5), hovertemplate="5MA: %{y:.2f}<extra></extra>"), row=1, col=1)
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA10'], name="10MA", line=dict(color='#38bdf8', width=1.5), hovertemplate="10MA: %{y:.2f}<extra></extra>"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA10'], name="10MA", line=dict(color='#828fff', width=1.5), hovertemplate="10MA: %{y:.2f}<extra></extra>"), row=1, col=1)
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA20'], name="20MA(月)", line=dict(color='#c084fc', width=1.8), hovertemplate="20MA: %{y:.2f}<extra></extra>"), row=1, col=1)
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA60'], name="60MA(季)", line=dict(color='#2dd4bf', width=2.2), hovertemplate="60MA: %{y:.2f}<extra></extra>"), row=1, col=1)
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA240'], name="240MA(年)", line=dict(color='#e2e8f0', width=2, dash='dot'), hovertemplate="240MA: %{y:.2f}<extra></extra>"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['MA240'], name="240MA(年)", line=dict(color='#f7f8f8', width=2, dash='dot'), hovertemplate="240MA: %{y:.2f}<extra></extra>"), row=1, col=1)
         
         fig.add_trace(go.Scatter(x=plot_df.index, y=bb_upper, name="布林上軌", showlegend=False, line=dict(color='rgba(148, 163, 184, 0.4)', width=1, dash='dash'), hovertemplate="布林上軌: %{y:.2f}<extra></extra>"), row=1, col=1)
         fig.add_trace(go.Scatter(x=plot_df.index, y=bb_lower, name="布林下軌", showlegend=False, line=dict(color='rgba(148, 163, 184, 0.4)', width=1, dash='dash'), fill='tonexty', fillcolor='rgba(148, 163, 184, 0.04)', hovertemplate="布林下軌: %{y:.2f}<extra></extra>"), row=1, col=1)
@@ -2781,12 +2782,12 @@ if df is not None and not df.empty:
             dp_label = _pattern_labels.get(dp["type"], "型態")
             dp_color = "#00E676" if dp_is_w else "#EF4444"
             fig.add_hline(
-                y=dp["neckline"], line_dash="dash", line_color="#06B6D4", line_width=1.6,
+                y=dp["neckline"], line_dash="dash", line_color="#828fff", line_width=1.6,
                 annotation_text=f" 📐 {dp_label}頸線 {dp['neckline']} ",
                 annotation_position="bottom right" if dp_is_w else "top right", annotation_xshift=-_dp_i * 110,
                 annotation_font=dict(color="#CFFAFE", size=12),
                 annotation_bgcolor="rgba(8, 51, 68, 0.88)",
-                annotation_bordercolor="#06B6D4", annotation_borderwidth=1,
+                annotation_bordercolor="#828fff", annotation_borderwidth=1,
                 row=1, col=1,
             )
             fig.add_hline(
@@ -2841,7 +2842,7 @@ if df is not None and not df.empty:
         # 第 3 層：MACD + 純圖標活叉/死叉
         m_colors = ['#ff3b5c' if x > 0 else '#00e676' for x in plot_df['MACD_Hist']]
         fig.add_trace(go.Bar(x=plot_df.index, y=plot_df['MACD_Hist'], name="MACD柱", showlegend=False, marker_color=m_colors, hovertemplate="MACD柱: %{y:.2f}<extra></extra>"), row=3, col=1)
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['DIF'], name="DIF快線", showlegend=False, line=dict(color='#38bdf8', width=1.8), hovertemplate="DIF快線: %{y:.2f}<extra></extra>"), row=3, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['DIF'], name="DIF快線", showlegend=False, line=dict(color='#828fff', width=1.8), hovertemplate="DIF快線: %{y:.2f}<extra></extra>"), row=3, col=1)
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df['DEA'], name="DEA慢線", showlegend=False, line=dict(color='#facc15', width=1.8), hovertemplate="DEA慢線: %{y:.2f}<extra></extra>"), row=3, col=1)
 
         macd_gold = plot_df[macd_gold_cond]
@@ -2855,7 +2856,7 @@ if df is not None and not df.empty:
         if not macd_dead.empty:
             fig.add_trace(go.Scatter(
                 x=macd_dead.index, y=macd_dead['DIF'], mode='markers', name="MACD死叉", showlegend=False,
-                marker=dict(symbol='triangle-down', size=12, color='#06b6d4', line=dict(color='#000000', width=1.2)),
+                marker=dict(symbol='triangle-down', size=12, color='#828fff', line=dict(color='#000000', width=1.2)),
                 hovertemplate="<b>❄️【MACD 死亡交叉】</b>DIF 向下跌破 DEA (波段轉弱)<extra></extra>"
             ), row=3, col=1)
 
@@ -2876,7 +2877,7 @@ if df is not None and not df.empty:
         if not kd_dead.empty:
             fig.add_trace(go.Scatter(
                 x=kd_dead.index, y=kd_dead['K'], mode='markers', name="KD死叉", showlegend=False,
-                marker=dict(symbol='triangle-down', size=11, color='#06b6d4', line=dict(color='#000000', width=1.2)),
+                marker=dict(symbol='triangle-down', size=11, color='#828fff', line=dict(color='#000000', width=1.2)),
                 hovertemplate="<b>❄️【KD 死亡交叉】</b>K值向下跌破 D值 (短線轉弱調節)<extra></extra>"
             ), row=4, col=1)
 
@@ -2889,7 +2890,7 @@ if df is not None and not df.empty:
             hovertemplate="RSI(14): <b>%{y:.1f}</b><br>🔗 當日連動: <b>%{customdata}</b><extra></extra>"
         ), row=5, col=1)
         fig.add_hline(y=80, line_dash="dash", line_color="#ef4444", annotation_text="80 過熱", annotation_position="top right", annotation_font=dict(color="#ef4444", size=10), row=5, col=1)
-        fig.add_hline(y=50, line_dash="dot", line_color="#64748b", row=5, col=1)
+        fig.add_hline(y=50, line_dash="dot", line_color="#8a8f98", row=5, col=1)
         fig.add_hline(y=40, line_dash="dash", line_color="#10b981", annotation_text="40 背離低接區", annotation_position="bottom right", annotation_font=dict(color="#10b981", size=10), row=5, col=1)
 
         for annotation in fig['layout']['annotations']:
@@ -2897,7 +2898,7 @@ if df is not None and not df.empty:
                 annotation['x'] = 0.0
                 annotation['xanchor'] = 'left'
                 annotation['y'] = annotation['y'] + 0.012
-                annotation['font'] = dict(size=14.5, color='#7dd3fc', family='Microsoft JhengHei')
+                annotation['font'] = dict(size=14.5, color='#828fff', family='Microsoft JhengHei')
 
         macd_max = max(plot_df['DIF'].abs().max(), plot_df['DEA'].abs().max(), plot_df['MACD_Hist'].abs().max(), 1.0) * 1.25
         fig.update_yaxes(range=[-macd_max, macd_max], row=3, col=1)
@@ -2912,7 +2913,7 @@ if df is not None and not df.empty:
             hovermode="x unified",
             spikedistance=-1,
             hoverdistance=-1,
-            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="left", x=0, font=dict(size=13, color='#e2e8f0')),
+            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="left", x=0, font=dict(size=13, color='#f7f8f8')),
             margin=dict(l=10, r=50, t=40, b=10)
         )
         
@@ -2931,7 +2932,7 @@ if df is not None and not df.empty:
             spikedash="dash",
             row=5, col=1
         )
-        fig.update_yaxes(showspikes=True, spikecolor="#64748b", spikethickness=1, spikedash="dot")
+        fig.update_yaxes(showspikes=True, spikecolor="#8a8f98", spikethickness=1, spikedash="dot")
         
         st.plotly_chart(
             fig,
@@ -2952,7 +2953,7 @@ if df is not None and not df.empty:
                 if any(k in text for k in ("死亡交叉", "空頭排列")):
                     return "#4ade80"
                 if any(k in text for k in ("超賣", "低檔")):
-                    return "#38bdf8"
+                    return "#828fff"
                 return "#f87171"
 
             _chips = "".join(
@@ -2960,34 +2961,34 @@ if df is not None and not df.empty:
                 f'border-radius:999px; border:1px solid {_chip_color(_h)}; '
                 f'color:{_chip_color(_h)}; font-size:12.5px; font-weight:700;">{_h}</span>'
                 for _h in _summary["highlights"]
-            ) or '<span style="color:#cbd5e1; font-size:13.5px;">近 3 日無新交叉或極端區訊號（現況偏向見下）</span>'
+            ) or '<span style="color:#d0d6e0; font-size:13.5px;">近 3 日無新交叉或極端區訊號（現況偏向見下）</span>'
             # 狀態措辭（DIF 在 DEA 上/下），不把狀態講成交叉事件
             _macd = ('<span style="color:#f87171; font-weight:800;">DIF 在 DEA 上（偏多）</span>'
                      if last['DIF'] > last['DEA'] else
-                     ('<span style="color:#cbd5e1; font-weight:800;">DIF 與 DEA 持平</span>'
+                     ('<span style="color:#d0d6e0; font-weight:800;">DIF 與 DEA 持平</span>'
                       if last['DIF'] == last['DEA'] else
                       '<span style="color:#4ade80; font-weight:800;">DIF 在 DEA 下（偏空）</span>'))
             _kd = ('<span style="color:#f87171; font-weight:800;">K 在 D 上</span>'
                    if last['K'] > last['D'] else
-                   ('<span style="color:#cbd5e1; font-weight:800;">K 與 D 持平</span>'
+                   ('<span style="color:#d0d6e0; font-weight:800;">K 與 D 持平</span>'
                     if last['K'] == last['D'] else
                     '<span style="color:#4ade80; font-weight:800;">K 在 D 下</span>'))
             _kd_zone = (' <span style="color:#fbbf24;">超買區</span>' if last['K'] >= 80 else
-                        (' <span style="color:#38bdf8;">超賣區</span>' if last['K'] <= 20 else ''))
+                        (' <span style="color:#828fff;">超賣區</span>' if last['K'] <= 20 else ''))
             _rsi_color = "#fbbf24" if last['RSI'] > 80 else ("#4ade80" if last['RSI'] < 40 else "#facc15")
             _rsi_zone = "過熱" if last['RSI'] > 80 else ("低檔" if last['RSI'] < 40 else "中性")
             st.markdown(f"""
-            <div style="background-color:#0f172a; padding:12px 16px; border-radius:10px;
-                        border:1px solid #334155; border-left:5px solid #38bdf8;
-                        font-size:13.5px; line-height:1.9; color:#cbd5e1;">
-                <b style="color:#e2e8f0; font-size:15px;">📌 指標重點摘要</b>
-                <span style="color:#cbd5e1; font-size:13px;">（MACD／KD／RSI／均線，僅供對照圖表）</span><br>
+            <div style="background-color:#0f1011; padding:12px 16px; border-radius:10px;
+                        border:1px solid #23252a; border-left:5px solid #828fff;
+                        font-size:13.5px; line-height:1.9; color:#d0d6e0;">
+                <b style="color:#f7f8f8; font-size:15px;">📌 指標重點摘要</b>
+                <span style="color:#d0d6e0; font-size:13px;">（MACD／KD／RSI／均線，僅供對照圖表）</span><br>
                 {_chips}<br>
                 <b>指標：</b> MACD: {_macd} | KD: {_kd}
-                <span style="color:#cbd5e1;">K={last['K']:.1f}／D={last['D']:.1f}</span>{_kd_zone}
+                <span style="color:#d0d6e0;">K={last['K']:.1f}／D={last['D']:.1f}</span>{_kd_zone}
                 | RSI(14): <span style="color:{_rsi_color}; font-weight:800;">{last['RSI']:.1f}（{_rsi_zone}）</span><br>
                 <b>均線：</b> 5MA: <span style="color:orange; font-weight:700;">{round(last['MA5'], 1)}</span>
-                | 10MA: <span style="color:#60a5fa; font-weight:700;">{round(last['MA10'], 1)}</span>
+                | 10MA: <span style="color:#828fff; font-weight:700;">{round(last['MA10'], 1)}</span>
                 | 20MA: <span style="color:violet; font-weight:700;">{round(last['MA20'], 1)}</span>
             </div>
             """, unsafe_allow_html=True)
@@ -3074,14 +3075,14 @@ if df is not None and not df.empty:
             st.caption("目前未觸發任何葛蘭碧法則。")
         if granville_results:
             for sig in granville_results:
-                sig_border = sig.get("color", "#38bdf8")
+                sig_border = sig.get("color", "#828fff")
                 st.markdown(
                     f"""
-                    <div style="background-color: #1e293b; border-left: 5px solid {sig_border}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 10px 14px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                    <div style="background-color: #141516; border-left: 5px solid {sig_border}; border-top: 1px solid #23252a; border-right: 1px solid #23252a; border-bottom: 1px solid #23252a; padding: 10px 14px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
                         <span style="color: {sig_border}; font-weight: 800; font-size: 15px; display: block; margin-bottom: 4px;">
                             {sig['badge']}
                         </span>
-                        <p style="color: #e2e8f0; margin: 0; font-size: 13.5px; line-height: 1.55;">
+                        <p style="color: #f7f8f8; margin: 0; font-size: 13.5px; line-height: 1.55;">
                             {sig['detail']}
                         </p>
                     </div>
@@ -3107,9 +3108,9 @@ if df is not None and not df.empty:
                         "ROUNDED_TOP": "左緣（頸線）/ 弧頂"}.get(dp["type"], "型態點")
             st.markdown(
                 f"""
-                <div style="background-color: #1e293b; border-left: 5px solid {dp['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                <div style="background-color: #141516; border-left: 5px solid {dp['color']}; border-top: 1px solid #23252a; border-right: 1px solid #23252a; border-bottom: 1px solid #23252a; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
                     <span style="color: {dp['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{dp['badge']}</span>
-                    <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                    <div style="color: #f7f8f8; font-size: 13.5px; line-height: 1.65;">
                         • <b>白話方向</b>：{dp.get('direction', '方向未定')}<br>
                         • <b>{dp_label}</b>：{dp['p1']} 元 ／ {dp['p2']} 元<br>
                         • <b>頸線位置</b>：{dp['neckline']} 元 ｜ <b>等距目標價</b>：{dp['target']} 元<br>
@@ -3135,9 +3136,9 @@ if df is not None and not df.empty:
         for _ch in consolidation_hits:
             st.markdown(
                 f"""
-                <div style="background-color: #1e293b; border-left: 5px solid {_ch['color']}; border-top: 1px solid #334155; border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
+                <div style="background-color: #141516; border-left: 5px solid {_ch['color']}; border-top: 1px solid #23252a; border-right: 1px solid #23252a; border-bottom: 1px solid #23252a; padding: 12px 16px; border-radius: 8px; margin-top: 8px; margin-bottom: 8px;">
                     <span style="color: {_ch['color']}; font-weight: 800; font-size: 15.5px; display: block; margin-bottom: 6px;">{_ch['badge']}</span>
-                    <div style="color: #e2e8f0; font-size: 13.5px; line-height: 1.65;">
+                    <div style="color: #f7f8f8; font-size: 13.5px; line-height: 1.65;">
                         • <b>白話方向</b>：{_ch.get('direction', '方向未定')}<br>
                         • <b>上緣／下緣</b>：{_ch['upper']} 元（碰 {_ch['upper_touches']} 次）／ {_ch['lower']} 元（碰 {_ch['lower_touches']} 次）<br>
                         • <b>量能註記</b>：{_ch['vol_note']}<br>
@@ -3209,32 +3210,32 @@ if df is not None and not df.empty:
     _rev = get_finmind_month_revenue(clean_sid)
 
     def _signed(v, unit="張"):
-        _c = "#f87171" if v > 0 else ("#4ade80" if v < 0 else "#cbd5e1")
+        _c = "#f87171" if v > 0 else ("#4ade80" if v < 0 else "#d0d6e0")
         return f'<span style="color:{_c}; font-weight:700;">{v:+,.0f} {unit}</span>'
 
     def _signed_pct(v):
         if v is None:
-            return '<span style="color:#cbd5e1;">—</span>'
-        _c = "#f87171" if v > 0 else ("#4ade80" if v < 0 else "#cbd5e1")
+            return '<span style="color:#d0d6e0;">—</span>'
+        _c = "#f87171" if v > 0 else ("#4ade80" if v < 0 else "#d0d6e0")
         return f'<span style="color:{_c}; font-weight:700;">{v:+.1f}%</span>'
 
-    _price_c = "#f87171" if diff > 0 else ("#4ade80" if diff < 0 else "#e2e8f0")
-    _left = (f'<div style="color:#cbd5e1; font-size:13px;">價格變化</div>'
+    _price_c = "#f87171" if diff > 0 else ("#4ade80" if diff < 0 else "#f7f8f8")
+    _left = (f'<div style="color:#d0d6e0; font-size:13px;">價格變化</div>'
              f'<div style="font-size:22px; font-weight:800; color:{_price_c};">'
              f'{round(current_price, 2):,.2f} <span style="font-size:15px;">{diff:+.2f} / {diff_pct:+.2f}%</span></div>')
     if _rev.get("ok"):
         _r = _rev["summary"]
-        _left += (f'<div style="color:#cbd5e1; font-size:13px; margin-top:10px;">'
+        _left += (f'<div style="color:#d0d6e0; font-size:13px; margin-top:10px;">'
                   f'月營收 {_r["year"]}/{_r["month"]:02d}（FinMind）</div>'
-                  f'<div style="font-size:19px; font-weight:800; color:#e2e8f0;">{_r["revenue"] / 1e8:,.1f} 億元</div>'
+                  f'<div style="font-size:19px; font-weight:800; color:#f7f8f8;">{_r["revenue"] / 1e8:,.1f} 億元</div>'
                   f'<div style="font-size:14px;">月增 {_signed_pct(_r["mom_pct"])}／年增 {_signed_pct(_r["yoy_pct"])}</div>')
     else:
-        _left += f'<div style="margin-top:10px; color:#cbd5e1;">月營收：暫時取不到（{_rev.get("error", "未知原因")}）</div>'
+        _left += f'<div style="margin-top:10px; color:#d0d6e0;">月營收：暫時取不到（{_rev.get("error", "未知原因")}）</div>'
 
     if _fm.get("ok"):
         _s = _fm["summary"]
         _rows = "".join(
-            f'<tr><td style="padding:4px 8px; color:#e2e8f0;">{_label}</td>'
+            f'<tr><td style="padding:4px 8px; color:#f7f8f8;">{_label}</td>'
             f'<td style="padding:4px 8px; text-align:right;">{_signed(_v)}</td>'
             f'<td style="padding:4px 8px; text-align:right;">{_signed(_v5)}</td></tr>'
             for _label, _v, _v5 in (
@@ -3244,26 +3245,26 @@ if df is not None and not df.empty:
                 ("三大法人合計", _s['total_lots'], _s['total_5d_lots']),
             ))
         _right = (f'<table style="width:100%; border-collapse:collapse; font-size:14.5px;">'
-                  f'<tr><th style="text-align:left; padding:4px 8px; color:#cbd5e1;">三大法人</th>'
-                  f'<th style="text-align:right; padding:4px 8px; color:#cbd5e1;">{_s["date"]}</th>'
-                  f'<th style="text-align:right; padding:4px 8px; color:#cbd5e1;">近 {_s["days"]} 日累計</th></tr>'
+                  f'<tr><th style="text-align:left; padding:4px 8px; color:#d0d6e0;">三大法人</th>'
+                  f'<th style="text-align:right; padding:4px 8px; color:#d0d6e0;">{_s["date"]}</th>'
+                  f'<th style="text-align:right; padding:4px 8px; color:#d0d6e0;">近 {_s["days"]} 日累計</th></tr>'
                   f'{_rows}</table>')
         _subtitle = f'法人資料日 {_s["date"]}・來源 FinMind・平日約 20:00 更新，盤中多為前一交易日'
     else:
-        _right = f'<div style="color:#cbd5e1;">三大法人買賣超（FinMind）：暫時取不到（{_fm.get("error", "未知原因")}），不影響其他功能。</div>'
+        _right = f'<div style="color:#d0d6e0;">三大法人買賣超（FinMind）：暫時取不到（{_fm.get("error", "未知原因")}），不影響其他功能。</div>'
         _subtitle = '來源 FinMind・法人資料平日約 20:00 更新'
 
     st.markdown(f"""
-    <div style="background-color:#1e293b; border-left:6px solid #3b82f6; border-top:1px solid #334155;
-                border-right:1px solid #334155; border-bottom:1px solid #334155; padding:14px 18px;
+    <div style="background-color:#141516; border-left:6px solid #5e6ad2; border-top:1px solid #23252a;
+                border-right:1px solid #23252a; border-bottom:1px solid #23252a; padding:14px 18px;
                 border-radius:8px; margin-bottom:10px;">
-        <div style="color:#60a5fa; font-size:19px; font-weight:900;">每日自動資訊（{today_tw().isoformat()}）・三大法人買賣超</div>
-        <div style="color:#cbd5e1; font-size:13px; margin:2px 0 10px 0;">{_subtitle}・唯讀參考、不進評分・不用 AI、不吃 token</div>
+        <div style="color:#828fff; font-size:19px; font-weight:900;">每日自動資訊（{today_tw().isoformat()}）・三大法人買賣超</div>
+        <div style="color:#d0d6e0; font-size:13px; margin:2px 0 10px 0;">{_subtitle}・唯讀參考、不進評分・不用 AI、不吃 token</div>
         <div style="display:flex; flex-wrap:wrap; gap:18px;">
             <div style="flex:1 1 240px; min-width:220px;">{_left}</div>
             <div style="flex:2 1 380px; min-width:260px;">{_right}</div>
         </div>
-        <div style="color:#cbd5e1; font-size:13.5px; margin-top:10px;">
+        <div style="color:#d0d6e0; font-size:13.5px; margin-top:10px;">
             白話看：正數（紅）＝買超、負數（綠）＝賣超；僅供對照量能流向，不影響訊號與評分，想看新聞點下方連結。
         </div>
     </div>
@@ -3484,7 +3485,7 @@ if df is not None and not df.empty:
                             line=dict(width=3, color='#F59E0B') 
                         ))
 
-                    colors = ['#38BDF8', '#34D399', '#F43F5E', '#A78BFA', '#FB923C']
+                    colors = ['#828fff', '#34D399', '#F43F5E', '#A78BFA', '#FB923C']
                     for idx, item in enumerate(filtered_twins):
                         sym = item["symbol"]
                         sym_clean = sym.split('.')[0]
